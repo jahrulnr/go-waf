@@ -92,7 +92,7 @@ func (c *TTLCache) Get(key string) ([]byte, bool) {
 	return it.value, true
 }
 
-func (c *TTLCache) RemoveByPrefix(prefix string) {
+func (c *TTLCache) RemoveByPrefix(prefix string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for key, e := range c.items {
@@ -100,4 +100,5 @@ func (c *TTLCache) RemoveByPrefix(prefix string) {
 			c.remove(e)
 		}
 	}
+	return nil
 }

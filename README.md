@@ -138,6 +138,8 @@ go-waf waf approve <ref>   # allow it from now on
     ```
     This command will remove all cache entries that start with `/blog`.
 
+  The answer is `503` when the cache could not be cleared, for example because Redis is down. While Redis does not answer, the site runs without a cache and go-waf tries again every 3 seconds.
+
 ## License
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.

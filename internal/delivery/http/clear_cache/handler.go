@@ -50,7 +50,13 @@ func (h *Handler) Clear(c *gin.Context) {
 		query.Del("is_prefix")
 		page.RawQuery = query.Encode()
 	}
-	h.cacheDriver.Purge(&page, prefix)
+	if err := h.cacheDriver.Purge(&page, prefix); err != nil {
+		logger.Logger("the cache was not cleared", err).Error()
+		c.JSON(503, map[string]interface{}{
+			"status": "Cache not cleared",
+		})
+		return
+	}
 
 	c.JSON(200, map[string]interface{}{
 		"status": "OK",

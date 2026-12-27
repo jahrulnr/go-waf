@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/jahrulnr/go-waf/config"
 	"github.com/jahrulnr/go-waf/internal/interface/service"
 )
@@ -70,5 +71,24 @@ func TestPurge(t *testing.T) {
 	}
 	if got := left(long, false); len(got) != 5 {
 		t.Errorf("after purging a long path: %.80v", got)
+	}
+}
+
+func TestRedisSettings(t *testing.T) {
+	m := miniredis.RunT(t)
+	m.RequireUserAuth("waf", "secret")
+	p := key(t, "/a", "", "")
+	c := NewCacheService(&config.Config{CACHE_DRIVER: "redis", REDIS_ADDR: m.Addr(), REDIS_USER: "waf", REDIS_PASS: "secret", REDIS_DB: 3})
+	c.Set(p, []byte("x"), time.Hour)
+	if _, ok := c.Get(p); !ok || len(m.DB(3).Keys()) != 1 || len(m.DB(0).Keys()) != 0 {
+		t.Errorf("found %v, keys in 3: %v, in 0: %v", ok, m.DB(3).Keys(), m.DB(0).Keys())
+	}
+	wrong := NewCacheService(&config.Config{CACHE_DRIVER: "redis", REDIS_ADDR: m.Addr(), REDIS_USER: "waf", REDIS_PASS: "wrong", REDIS_DB: 3})
+	if _, ok := wrong.Get(p); ok {
+		t.Error("read with a wrong password")
+	}
+	u, _ := url.Parse("/a")
+	if wrong.Purge(u, false) == nil || c.Purge(u, false) != nil || len(m.DB(3).Keys()) != 0 {
+		t.Error("purge: a wrong password must fail and the right one must work")
 	}
 }
