@@ -123,6 +123,16 @@ func (r *Resolver) hop(q *http.Request) netip.Addr {
 	return ip
 }
 
+// TrustedPeer reports whether the immediate sender may supply proxy headers.
+func (r *Resolver) TrustedPeer(q *http.Request) bool {
+	peer, err := netip.ParseAddrPort(q.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := peer.Addr().Unmap().WithZone("")
+	return r.trusted.contains(ip) || (r.detect && r.cf.Load().contains(ip))
+}
+
 // Ignored tells whether X-Forwarded-For came from a sender that is neither
 // trusted nor Cloudflare, which is a mistake when that sender is your proxy.
 func (r *Resolver) Ignored(q *http.Request) bool {

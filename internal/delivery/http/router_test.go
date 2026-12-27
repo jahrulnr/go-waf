@@ -140,7 +140,7 @@ func TestLinksFollowTheVisitorNotTheFirstRequest(t *testing.T) {
 	})
 	self = url
 	ask(h, "GET", "http://evil.example/", "X-Forwarded-Proto", `https://evil.example"><script>`)
-	w := ask(h, "GET", "http://shop.example/", "X-Forwarded-Proto", "https")
+	w := ask(h, "GET", "http://shop.example/", "From", "10.0.0.1", "X-Forwarded-Proto", "https")
 	if got, want := w.Body.String(), `<a href="https://shop.example/next">shop.example</a>`; got != want || w.Header().Get("X-Cache") != "HIT" {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -464,5 +464,31 @@ func TestHostileFormStopsMidway(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if whole.Load() != 2 {
 		t.Errorf("the backend saw %d whole requests, %d broken ones", whole.Load(), broken.Load())
+	}
+}
+
+func TestBackendReceivesTrustedPublicScheme(t *testing.T) {
+	h, _ := site(t, func(c *config.Config) { c.USE_CACHE = false }, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Forwarded-Proto") != "https" {
+			http.Redirect(w, r, "https://shop.example/", http.StatusMovedPermanently)
+			return
+		}
+		fmt.Fprint(w, r.Header.Get("X-Forwarded-Proto"))
+	})
+	w := ask(h, "GET", "http://shop.example/", "From", "10.0.0.2", "X-Forwarded-Proto", "https")
+	if w.Code != http.StatusOK || w.Body.String() != "https" {
+		t.Fatalf("trusted HTTPS proxy: status=%d body=%q", w.Code, w.Body.String())
+	}
+	w = ask(h, "GET", "http://shop.example/", "From", "203.0.113.7", "X-Forwarded-Proto", "https")
+	if w.Code != http.StatusMovedPermanently {
+		t.Fatalf("untrusted spoofed header: status=%d", w.Code)
+	}
+	w = ask(h, "GET", "https://shop.example/", "From", "203.0.113.7", "X-Forwarded-Proto", "http")
+	if w.Code != http.StatusOK || w.Body.String() != "https" {
+		t.Fatalf("direct TLS: status=%d body=%q", w.Code, w.Body.String())
+	}
+	w = ask(h, "GET", "http://shop.example/", "From", "10.0.0.2", "X-Forwarded-Proto", "https, http")
+	if w.Code != http.StatusMovedPermanently {
+		t.Fatalf("invalid scheme: status=%d", w.Code)
 	}
 }

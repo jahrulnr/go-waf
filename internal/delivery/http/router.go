@@ -134,6 +134,10 @@ func (h *Router) trustProxies() error {
 	h.handler.TrustedPlatform = clientip.Header
 	var once sync.Once
 	h.handler.Use(func(c *gin.Context) {
+		// Only the immediate trusted proxy may describe the public scheme.
+		if !clients.TrustedPeer(c.Request) || len(c.Request.Header.Values("X-Forwarded-Proto")) != 1 {
+			c.Request.Header.Del("X-Forwarded-Proto")
+		}
 		c.Request.Header.Set(clientip.Header, clients.Client(c.Request).String())
 		if clients.Ignored(c.Request) {
 			once.Do(func() {

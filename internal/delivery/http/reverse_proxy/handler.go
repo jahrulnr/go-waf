@@ -38,6 +38,7 @@ type Handler struct {
 // exchange is what the proxy has to know about one request.
 type exchange struct {
 	origin      string // scheme://host as the visitor sees it
+	scheme      string // validated public scheme for the backend
 	host        string // for the backend
 	head        bool
 	ifNoneMatch string
@@ -96,8 +97,10 @@ func NewHttpHandler(config *config.Config, cacheDriver service.CacheInterface) (
 // ReverseProxy answers from the cache if it can, and otherwise from the
 // backend.
 func (h *Handler) ReverseProxy(c *gin.Context) {
+	scheme := publicScheme(c)
 	ex := &exchange{
-		origin:      publicScheme(c) + "://" + c.Request.Host,
+		origin:      scheme + "://" + c.Request.Host,
+		scheme:      scheme,
 		host:        h.config.HOST,
 		head:        c.Request.Method == http.MethodHead,
 		ifNoneMatch: c.GetHeader("If-None-Match"),
@@ -135,6 +138,7 @@ func (h *Handler) ReverseProxy(c *gin.Context) {
 func (h *Handler) direct(r *http.Request, remote *url.URL) {
 	ex := r.Context().Value(exchangeKey{}).(*exchange)
 	r.Header = backendRequestHeaders(r.Header)
+	r.Header.Set("X-Forwarded-Proto", ex.scheme)
 	r.Header.Del("Accept-Encoding")
 	r.Host = ex.host
 	r.URL.Scheme = remote.Scheme
