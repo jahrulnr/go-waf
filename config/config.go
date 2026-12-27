@@ -14,9 +14,11 @@ type Config struct {
 	HOST_DESTINATION  string `env:"HOST_DESTINATION" env-default:"https://www.google.com"`
 	IGNORE_SSL_VERIFY bool   `env:"IGNORE_SSL_VERIFY" env-default:"false"`
 
-	// TRUSTED_PROXIES are the networks whose X-Forwarded-For says who the client
-	// is. Add the public addresses of a CDN when it connects to go-waf directly.
-	TRUSTED_PROXIES string `env:"TRUSTED_PROXIES" env-default:"127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"`
+	// TRUSTED_PROXIES are the networks of your own proxies, whose X-Forwarded-For
+	// says who the client is. CLOUDFLARE_DETECT recognises Cloudflare by its
+	// addresses and takes the visitor from CF-Connecting-IP.
+	TRUSTED_PROXIES   string `env:"TRUSTED_PROXIES" env-default:"127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"`
+	CLOUDFLARE_DETECT bool   `env:"CLOUDFLARE_DETECT" env-default:"true"`
 
 	USE_SSL  bool   `env:"USE_SSL" env-default:"false"`
 	SSL_CERT string `env:"SSL_CERT"`

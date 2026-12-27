@@ -388,3 +388,28 @@ func TestGzip(t *testing.T) {
 		}
 	}
 }
+
+func TestBackendAndRateLimitSeeTheRightClient(t *testing.T) {
+	h, _ := site(t, func(c *config.Config) {
+		c.USE_CACHE, c.CLOUDFLARE_DETECT = false, true
+		c.USE_RATELIMIT, c.RATELIMIT_SECOND, c.RATELIMIT_MAX = true, 60, 2
+	}, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, r.Header.Get("X-Go-Waf-Client-Ip"), r.Header.Get("X-Forwarded-For"))
+	})
+	const edge = "162.158.10.20"
+	for i := range 6 { // six visitors behind one address of Cloudflare
+		ip := fmt.Sprintf("198.51.100.%d", i+1)
+		w := ask(h, "GET", "http://a.example/", "From", "10.0.0.1", "X-Forwarded-For", ip+", "+edge, "CF-Connecting-IP", ip)
+		if w.Code != 200 || w.Body.String() != ip+", "+edge+", 10.0.0.1" {
+			t.Errorf("visitor %s: %d %q", ip, w.Code, w.Body)
+		}
+	}
+	code := 0
+	for i := range 4 { // one visitor who invents a new address each time
+		code = ask(h, "GET", "http://a.example/", "From", "10.0.0.1", "X-Forwarded-For", fmt.Sprintf("203.0.113.%d, 198.51.100.77", i),
+			"CF-Connecting-IP", fmt.Sprintf("203.0.113.%d", i), "X-Go-Waf-Client-Ip", fmt.Sprintf("203.0.113.%d", i)).Code
+	}
+	if code != 429 {
+		t.Errorf("the rate limit was avoided: %d", code)
+	}
+}

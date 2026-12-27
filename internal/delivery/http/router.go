@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/jahrulnr/go-waf/config"
+	"github.com/jahrulnr/go-waf/internal/clientip"
 	http_clearcache_handler "github.com/jahrulnr/go-waf/internal/delivery/http/clear_cache"
 	http_reverseproxy_handler "github.com/jahrulnr/go-waf/internal/delivery/http/reverse_proxy"
 	"github.com/jahrulnr/go-waf/internal/interface/service"
@@ -123,18 +124,18 @@ func (knownLength) ShouldCompress(h http.Header) bool { return h.Get("Content-Le
 
 // trustProxies says whose X-Forwarded-For is believed.
 func (h *Router) trustProxies() error {
-	var list []string
-	for _, p := range strings.Split(h.config.TRUSTED_PROXIES, ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			list = append(list, p)
-		}
-	}
-	if err := h.handler.SetTrustedProxies(list); err != nil {
+	clients, err := clientip.New(h.config.TRUSTED_PROXIES, h.config.CLOUDFLARE_DETECT, func(message string, detail any) {
+		logger.Logger(message, detail).Warn()
+	})
+	if err != nil {
 		return fmt.Errorf("TRUSTED_PROXIES: %w", err)
 	}
+	// Everything that asks Gin for the client gets the answer found here.
+	h.handler.TrustedPlatform = clientip.Header
 	var once sync.Once
 	h.handler.Use(func(c *gin.Context) {
-		if c.GetHeader("X-Forwarded-For") != "" && c.ClientIP() == c.RemoteIP() {
+		c.Request.Header.Set(clientip.Header, clients.Client(c.Request).String())
+		if clients.Ignored(c.Request) {
 			once.Do(func() {
 				logger.Logger("X-Forwarded-For is ignored, because its sender is not in TRUSTED_PROXIES. If this is your proxy or CDN, add it.",
 					c.RemoteIP()).Warn()
