@@ -3,6 +3,7 @@ package waf
 import (
 	"net/http"
 	"strings"
+	"sync/atomic"
 
 	"github.com/jahrulnr/go-waf/internal/waf/detect"
 	"github.com/jahrulnr/go-waf/internal/waf/learn"
@@ -16,6 +17,7 @@ type Words struct {
 	Scanners       []string
 	Custom         []string // stop a request wherever they appear
 	Exceptions     []Exception
+	Rules          []Rule
 }
 
 // Exception is written by the admin in keywords.yml. Path may end in *, an
@@ -27,11 +29,8 @@ type Exception struct {
 }
 
 func (x *Exception) covers(path string, f *detect.Field, g detect.Group) bool {
-	if x.Path != "" && x.Path != path {
-		p, star := strings.CutSuffix(x.Path, "*")
-		if !star || !strings.HasPrefix(path, p) {
-			return false
-		}
+	if !samePath(x.Path, path) {
+		return false
 	}
 	if x.Param != "" && x.Param != "*" && !strings.EqualFold(x.Param, f.Name) {
 		return false
@@ -53,12 +52,22 @@ type Engine struct {
 	Headers   bool // inspect headers and cookies
 	Body      bool // inspect the values in bodies
 	Shape     bool // check how forms are built, also when Body is off
-	words     Words
+	words     atomic.Pointer[Words]
 	learner   *learn.Store // may be nil
 }
 
 // New returns an engine. learner may be nil.
 func New(words Words, threshold int, headers bool, learner *learn.Store) *Engine {
+	if threshold < 1 {
+		threshold = 5
+	}
+	e := &Engine{Threshold: threshold, Headers: headers, Body: true, Shape: true, learner: learner}
+	e.SetWords(words)
+	return e
+}
+
+// SetWords replaces the lists while requests are being checked.
+func (e *Engine) SetWords(words Words) {
 	lower := func(l []string) (out []string) {
 		for _, s := range l {
 			if s != "" {
@@ -69,10 +78,7 @@ func New(words Words, threshold int, headers bool, learner *learn.Store) *Engine
 	}
 	words.SensitivePaths, words.Webshells = lower(words.SensitivePaths), lower(words.Webshells)
 	words.Scanners, words.Custom = lower(words.Scanners), lower(words.Custom)
-	if threshold < 1 {
-		threshold = 5
-	}
-	return &Engine{Threshold: threshold, Headers: headers, Body: true, Shape: true, words: words, learner: learner}
+	e.words.Store(&words)
 }
 
 // Verdict is the outcome for one request.
@@ -102,12 +108,14 @@ func (e *Engine) Check(r *http.Request, body []byte) Verdict {
 		q.Fields = append(q.Fields, detect.Field{Zone: detect.ZoneRaw, Name: "(shape)", Value: seen.Rule})
 	}
 	author := AuthorRequest(q)
+	words := e.words.Load()
 	var v Verdict
 	pattern := ""
 	var budget detect.Budget
 	for i := range q.Fields {
 		f := &q.Fields[i]
-		if author && IsContentField(f) {
+		own := words.rules(q, f)
+		if author && IsContentField(f) && own == nil {
 			continue
 		}
 		var res detect.Result
@@ -119,6 +127,9 @@ func (e *Engine) Check(r *http.Request, body []byte) Verdict {
 			res = detect.InspectWithin(f, &budget)
 			e.lists(f, &res)
 			purpose(r, f, &res)
+		}
+		if own != nil {
+			res.Hits = append(res.Hits[:len(res.Hits):len(res.Hits)], *own)
 		}
 		learnable := e.learner != nil && f.Zone != detect.ZonePath && f.Name != "(content)" && f.Name != "(rest)"
 		if len(res.Hits) == 0 && (!learnable || (f.Zone != detect.ZoneQuery && f.Zone != detect.ZoneBody)) {
@@ -197,8 +208,8 @@ func (e *Engine) excuse(q *Request, f *detect.Field, k learn.Key, res *detect.Re
 			hits = kept
 		}
 	}
-	for i := range e.words.Exceptions {
-		x := &e.words.Exceptions[i]
+	for i, l := 0, e.words.Load().Exceptions; i < len(l); i++ {
+		x := &l[i]
 		var kept []detect.Hit
 		others := false // hits of a family that the exception does not name
 		for _, h := range hits {
@@ -229,13 +240,13 @@ func (e *Engine) path(q *Request, f *detect.Field) detect.Result {
 		// (CVE-2026-119977).
 		res.Hits = append(res.Hits, detect.Hit{Rule: "wp-upgrade-folder", Group: detect.Probe, Points: 5, Hard: true})
 	}
-	for _, w := range e.words.SensitivePaths {
+	for _, w := range e.words.Load().SensitivePaths {
 		if hasPath(low, w) {
 			res.Hits = append(res.Hits, detect.Hit{Rule: "sensitive-path " + w, Group: detect.Probe, Points: 5, Hard: true})
 			break
 		}
 	}
-	for _, w := range e.words.Webshells {
+	for _, w := range e.words.Load().Webshells {
 		if strings.Contains(low, w) {
 			res.Hits = append(res.Hits, detect.Hit{Rule: "webshell " + w, Group: detect.Probe, Points: 5, Hard: true})
 			break
@@ -269,20 +280,20 @@ func hasPath(path, w string) bool {
 func (e *Engine) lists(f *detect.Field, res *detect.Result) {
 	if f.Zone == detect.ZoneHeader && f.Name == "user-agent" {
 		low := strings.ToLower(f.Value)
-		for _, w := range e.words.Scanners {
+		for _, w := range e.words.Load().Scanners {
 			if strings.Contains(low, w) {
 				res.Hits = append(res.Hits, detect.Hit{Rule: "scanner " + w, Group: detect.Probe, Points: 5, Hard: true})
 				break
 			}
 		}
 	}
-	if len(e.words.Custom) > 0 {
+	if len(e.words.Load().Custom) > 0 {
 		e.custom(detect.Normalize(f.Value), res)
 	}
 }
 
 func (e *Engine) custom(low string, res *detect.Result) {
-	for _, w := range e.words.Custom {
+	for _, w := range e.words.Load().Custom {
 		if strings.Contains(low, w) {
 			res.Hits = append(res.Hits, detect.Hit{Rule: "keyword " + w, Group: detect.Custom, Points: 5, Hard: true})
 			return

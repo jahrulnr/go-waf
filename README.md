@@ -86,7 +86,7 @@ The application can be configured using environment variables or a `.env` file. 
 #### **Reverse Proxy**
 Configure the reverse proxy settings in your `.env` file:
 - `ADDR=:8080`: The port on which the service will listen.
-- `TRUSTED_PROXIES=127.0.0.0/8,...`: The networks whose `X-Forwarded-For` is believed. The default is private and loopback addresses. Add the networks of your CDN when it connects to go-waf directly.
+- `TRUSTED_PROXIES=127.0.0.0/8,...`: The networks whose `X-Forwarded-For` is believed. The default is private and loopback addresses. Cloudflare is recognised by itself (`CLOUDFLARE_DETECT=false` switches that off). Add the networks of another CDN when it connects to go-waf directly.
 - `HOST=bangunsoft.com`: The domain used for masking the destination.
 - `HOST_DESTINATION=http://my-app:3000`: The actual backend service URL.
 The application will fetch data from the backend service and replace the `HOST_DESTINATION` domain with the `HOST` domain in the response. This is particularly useful for local development or docker hostname. For example:
@@ -98,6 +98,7 @@ Configure the WAF settings:
 - `WAF_CONFIG=config/keywords.yml`: Specify the path to the WAF configuration file.
 - `WAF_PROTECT_HEADER=true`: Enable protection for HTTP headers.
 - `WAF_PROTECT_BODY=true`: Enable protection for the body of requests.
+- `WAF_PROTECT_PHP=true`: Stop forms that are built to reach flaws in PHP itself, also without `WAF_PROTECT_BODY`.
 - `WAF_MODE=block`: Use `detect` to only log what would be blocked.
 - `WAF_LEARN=auto`: Learn exceptions by itself, `suggest` waits for your approval, `off` learns nothing.
 

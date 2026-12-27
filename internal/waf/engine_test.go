@@ -80,6 +80,23 @@ func TestOrdinaryRequestsPass(t *testing.T) {
 	}
 }
 
+func TestSubqueryJoinAndSerializedXML(t *testing.T) {
+	e := New(testWords, 5, true, nil)
+	for _, q := range []request{
+		{url: "/api/stats?id=t%22+CROSS+JOIN+(SELECT+CURRENT_DATE+AS+day)+%22z"},
+		{url: "/rpc", contentType: "text/xml", body: `<?xml version="1.0"?><p xmlns:ex="urn:x"><ex:serializable>AAAA</ex:serializable></p>`},
+	} {
+		if v := e.Check(q.build()); !v.Block {
+			t.Errorf("passed: %s %s %v", q.url, q.body, v.Hits)
+		}
+	}
+	for _, u := range []string{"/?q=how+to+join+(select+one)", "/?s=cross+join+vs+inner+join"} {
+		if v := e.Check(request{url: u}.build()); v.Block {
+			t.Errorf("stopped: %s %v", u, v.Hits)
+		}
+	}
+}
+
 func TestAttacksAreStopped(t *testing.T) {
 	e := New(testWords, 5, true, nil)
 	sqli := "1' UNION SELECT user_login,user_pass FROM wp_users-- -"

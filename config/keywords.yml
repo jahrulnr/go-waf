@@ -73,8 +73,27 @@ blocked_words: []
 # Input that is normal for your site. "path" may end in *, "param" and "groups"
 # may be left out to mean all. "go-waf waf approve <ref>" does the same without
 # a restart. The groups are sqli, xss, command, traversal, code, protocol, xml,
-# injection, upload, probe, custom and model.
+# injection, upload, probe, custom, shape and model.
 exceptions: []
 #  - path: /snippets/*
 #    param: code
 #    groups: [code, command, xss]
+
+# Rules of your own, to close a hole until the plugin or CMS behind it is
+# updated. go-waf reads this file again a few seconds after you save it, no
+# restart or new image needed; with a mistake in it the old rules stay.
+#   path   where it counts, may end in *
+#   param  one parameter (body fields need WAF_PROTECT_BODY=true)
+#   match  regular expression for its decoded value
+# With only a path, every request for that path is stopped.
+rules: []
+#  - id: drupal-installer            # Drupal is installed, nobody needs this
+#    path: /core/install.php
+#  - id: wordpress-installer
+#    path: /wp-admin/install.php
+#  - id: wordpress-setup
+#    path: /wp-admin/setup-config.php
+#  - id: some-plugin-sort
+#    path: /wp-admin/admin-ajax.php
+#    param: sort_key
+#    match: "[^a-z0-9_]"

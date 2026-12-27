@@ -28,6 +28,7 @@ type Keywords struct {
 	ScannerUserAgentKeywords []string        `yaml:"scanner_user_agents"`
 	BlockedWords             []string        `yaml:"blocked_words"`
 	Exceptions               []waf.Exception `yaml:"exceptions"`
+	Rules                    []waf.Rule      `yaml:"rules"`
 }
 
 type WAFInterface interface {

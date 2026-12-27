@@ -1,12 +1,15 @@
 package service_waf
 
 import (
+	"errors"
 	"log"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jahrulnr/go-waf/config"
@@ -28,9 +31,15 @@ type WAFService struct {
 	bodyLimit  int64
 	detectOnly bool
 	trusted    []netip.Prefix
+	done       chan struct{}
+	closing    sync.Once
 }
 
+// reloadEvery is how long an edit of keywords.yml takes to work.
+var reloadEvery = 5 * time.Second
+
 func NewWAFService(config *config.Config, keywordsFile string) service.WAFInterface {
+	seen := stamp(keywordsFile) // before it is read, so no edit is missed
 	keywords := loadKeywords(keywordsFile)
 	if strings.EqualFold(config.WAF_ENGINE, "legacy") {
 		return newLegacy(config, keywords)
@@ -40,7 +49,7 @@ func NewWAFService(config *config.Config, keywordsFile string) service.WAFInterf
 	if strings.EqualFold(config.WAF_MODE, "detect") {
 		info.Mode = "detect"
 	}
-	s := &WAFService{info: info, detectOnly: strings.EqualFold(config.WAF_MODE, "detect"), trusted: parsePrefixes(config.WAF_TRUSTED_IPS)}
+	s := &WAFService{info: info, detectOnly: strings.EqualFold(config.WAF_MODE, "detect"), trusted: parsePrefixes(config.WAF_TRUSTED_IPS), done: make(chan struct{})}
 	if config.WAF_PROTECT_BODY || config.WAF_PROTECT_PHP {
 		s.bodyLimit = max(config.WAF_BODY_LIMIT, 4096)
 	}
@@ -63,6 +72,7 @@ func NewWAFService(config *config.Config, keywordsFile string) service.WAFInterf
 	}
 	s.engine = waf.New(words(keywords), config.WAF_SCORE_THRESHOLD, config.WAF_PROTECT_HEADER, s.store)
 	s.engine.Body, s.engine.Shape = config.WAF_PROTECT_BODY, config.WAF_PROTECT_PHP
+	go s.watch(keywordsFile, seen, reloadEvery)
 	return s
 }
 
@@ -76,7 +86,7 @@ var shipped = map[string]bool{
 
 func words(k service.Keywords) waf.Words {
 	w := waf.Words{SensitivePaths: k.SensitivePathKeywords, Webshells: k.KnownWebshellKeywords, Scanners: k.ScannerUserAgentKeywords,
-		Custom: append([]string{}, k.BlockedWords...), Exceptions: k.Exceptions}
+		Custom: append([]string{}, k.BlockedWords...), Exceptions: k.Exceptions, Rules: k.Rules}
 	for _, list := range [][]string{k.CommandInjectionKeywords, k.PathTraversalKeywords} {
 		for _, x := range list {
 			if !shipped[strings.ToLower(x)] {
@@ -88,18 +98,72 @@ func words(k service.Keywords) waf.Words {
 }
 
 func loadKeywords(filename string) service.Keywords {
-	data, err := os.ReadFile(filename)
-	if err != nil {
+	keywords, err := readKeywords(filename)
+	if errors.As(err, &badRule{}) {
+		logger.Logger("WAF starts without the faulty rules", err).Error() // better than no site at all
+	} else if err != nil {
 		log.Fatalf("error reading keywords file: %v", err)
 	}
-
-	var keywords service.Keywords
-	err = yaml.Unmarshal(data, &keywords)
-	if err != nil {
-		log.Fatalf("error unmarshalling keywords: %v", err)
-	}
-
 	return keywords
+}
+
+type badRule struct{ error }
+
+func readKeywords(filename string) (keywords service.Keywords, err error) {
+	data, err := os.ReadFile(filename)
+	if err != nil {
+		return keywords, err
+	}
+	if err = yaml.Unmarshal(data, &keywords); err != nil {
+		return keywords, err
+	}
+	good := keywords.Rules[:0]
+	for _, r := range keywords.Rules {
+		if e := r.Compile(); e != nil {
+			err = badRule{e}
+			continue
+		}
+		good = append(good, r)
+	}
+	keywords.Rules = good
+	return keywords, err
+}
+
+// stamp changes when a file does.
+func stamp(filename string) string {
+	i, err := os.Stat(filename)
+	if err != nil {
+		return ""
+	}
+	return i.ModTime().String() + strconv.FormatInt(i.Size(), 10)
+}
+
+// watch reads the file again when it changes. A file with a mistake changes
+// nothing: the rules that worked stay.
+func (s *WAFService) watch(filename, seen string, every time.Duration) {
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-time.After(every):
+		}
+		now := stamp(filename)
+		if now == "" || now == seen {
+			continue
+		}
+		seen = now
+		k, err := readKeywords(filename)
+		if err != nil {
+			logger.Logger("WAF rules not reloaded, the old ones stay", err).Error()
+			continue
+		}
+		if len(k.SensitivePathKeywords)+len(k.ScannerUserAgentKeywords)+len(k.BlockedWords)+len(k.Rules) == 0 {
+			logger.Logger("WAF rules not reloaded: the file is empty").Error() // an editor may still be writing
+			continue
+		}
+		s.engine.SetWords(words(k))
+		logger.Logger("WAF rules reloaded", filename, len(k.Rules), "own rules").Info()
+	}
 }
 
 func parsePrefixes(list string) (out []netip.Prefix) {
@@ -178,6 +242,7 @@ func (s *WAFService) judge(v waf.Verdict, r *http.Request, clientIP string) *ser
 
 // Close saves what was learned.
 func (s *WAFService) Close() {
+	s.closing.Do(func() { close(s.done) })
 	if s.store != nil {
 		s.store.Close()
 	}

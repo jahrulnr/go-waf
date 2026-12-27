@@ -72,6 +72,23 @@ Measured on 2026-12-27 with `cmd/wafbench` ([bench/README.md](bench/README.md)).
 
 With `WAF_PROTECT_BODY=false` the scoring engine misses 54.63%, 26.38% and 72.51% of these attacks (before: 92.89%, 48.23% and 96.41%) and blocks 0.72% of the WordPress requests (before: 0.50%, but every visitor with the Clarity cookie).
 
+## Recent CVEs
+
+`wafbench cve` sends the 2026 templates of nuclei from CVE-2026-109000 on, which is October and later. A CVE counts as stopped when its chain breaks. Rules were written while reading the templates below 125000. The rest was measured first and read afterwards, with `WAF_PROTECT_BODY=true`:
+
+| Attack visible in the request (injection, traversal, upload and so on) | Keyword matcher (before) | Scoring alone | With the checks for recent CVEs |
+|---|---|---|---|
+| CVE-2026-125000 and later, not read before | 7 of 23 | 13 of 23 | 13 of 23, now 15 |
+| CVE-2026-109000 to 124999, read | 10 of 39 | 19 of 39 | 28 of 39 |
+
+So the scoring engine is what helps against holes that nobody has seen yet. The added checks close the kind of hole they were written for and did nothing measurable for the unseen ones. The step from 13 to 15 came from two rules written after the measurement.
+
+With `WAF_PROTECT_BODY=false` it is 6, 10 and 10 of the 23, and 5, 12 and 15 of the 39.
+
+Another 79 CVEs look like ordinary use, mostly missing permission checks. 3 of them are stopped, before it was 4. No WAF without a rule for that one plugin sees them. Update.
+
+The rules did not cost ordinary requests: a second run of the table above, with them, blocked exactly the same ones. It missed 4.11% of the WordPress CVEs instead of 4.82%, but some of those templates had been read by then, so the table keeps the first number.
+
 After learning, simulated with six networks and five rounds of the same kind of traffic and judged on the half that was not learned from:
 
 | | Blocked before | Blocked after | Attacks stopped in exactly the excused fields |
@@ -82,7 +99,7 @@ After learning, simulated with six networks and five rounds of the same kind of 
 
 One round of traffic is hardly enough to learn from: WordPress went to 0.44%, the others stayed nearly the same.
 
-The check takes 67 µs for a WordPress request on one core, and the keyword matcher took 143 µs.
+The check takes about 90 µs for a WordPress request on one core, and the keyword matcher took 143 µs.
 
 How to read this:
 

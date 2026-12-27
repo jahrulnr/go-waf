@@ -27,6 +27,7 @@ type Request struct {
 	RawPath string
 	Fields  []detect.Field
 	Login   bool            // carries a session or an Authorization header
+	places  []string        // set when the admin has rules
 	rest    strings.Builder // the values that came after maxFields
 }
 

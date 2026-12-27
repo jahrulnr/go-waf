@@ -11,6 +11,15 @@ go build -o wafbench ./cmd/wafbench
 ./wafbench learn -corpus corpus -file dev-legit-gitea -rounds 5
 ```
 
+Single CVEs, straight from a clone of nuclei-templates:
+
+```bash
+./wafbench cve -src /path/to/nuclei-templates -to 124999 -list   # these may be read
+./wafbench cve -src /path/to/nuclei-templates -from 125000       # these may not, before they are measured
+```
+
+When you write rules for newer CVEs, move the border first: what was measured becomes the part to learn from, and what came out since is the new test. A CVE counts as stopped when one request of its sequence is, or all alternatives of a step. Templates that only read a version are left out.
+
 Run it from the root of the repository, because it reads `config/keywords.yml`.
 
 ## Train, dev and test
