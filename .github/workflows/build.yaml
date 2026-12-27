@@ -10,7 +10,7 @@ jobs:
   build-amd64:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
 
       # Set ENV
       - name: Set dynamic env
@@ -28,7 +28,7 @@ jobs:
 
       # Upload to artifact
       - name: Upload Image to artifact
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: ${{ env.date_today }} - ${{ env.IMAGE_NAME }} - Docker Image AMD64
           path: images/${{ env.IMAGE_NAME }}-${{ env.sha_short }}.tar.gz
