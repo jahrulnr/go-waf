@@ -5,7 +5,7 @@ dev:
 build:
 	go build -o go-waf cmd/main.go
 
-test:
+test: # also uses redis-server when it is installed
 	go vet ./...
 	go test -race ./...
 

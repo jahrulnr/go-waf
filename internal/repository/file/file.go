@@ -33,11 +33,11 @@ func NewFileCache(dir string) repository.CacheInterface {
 	return c
 }
 
-func (c *FileCache) removeIf(match func(name string, info fs.FileInfo) bool) {
+func (c *FileCache) removeIf(match func(name string, info fs.FileInfo) bool) (failed error) {
 	files, err := os.ReadDir(c.dir)
 	if err != nil {
 		logger.Logger("cannot read the cache directory", err).Warn()
-		return
+		return err
 	}
 	for _, f := range files {
 		if f.IsDir() || !strings.HasSuffix(f.Name(), suffix) {
@@ -49,8 +49,10 @@ func (c *FileCache) removeIf(match func(name string, info fs.FileInfo) bool) {
 		}
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			logger.Logger("cannot remove a cache file", err).Warn()
+			failed = err
 		}
 	}
+	return failed
 }
 
 // Set writes a new file and then renames it, so a reader never sees half a
@@ -96,6 +98,6 @@ func (c *FileCache) Get(key string) ([]byte, bool) {
 	return value, true
 }
 
-func (c *FileCache) RemoveByPrefix(prefix string) {
-	c.removeIf(func(name string, _ fs.FileInfo) bool { return strings.HasPrefix(name, prefix) })
+func (c *FileCache) RemoveByPrefix(prefix string) error {
+	return c.removeIf(func(name string, _ fs.FileInfo) bool { return strings.HasPrefix(name, prefix) })
 }

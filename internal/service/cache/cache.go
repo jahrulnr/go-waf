@@ -37,9 +37,12 @@ func NewCacheService(config *config.Config) service.CacheInterface {
 			Password:     config.REDIS_PASS,
 			DB:           config.REDIS_DB, // use default DB
 			PoolSize:     50,
-			DialTimeout:  3 * time.Second, // visitors wait for this when Redis is down
-			ReadTimeout:  3 * time.Second,
-			WriteTimeout: 3 * time.Second,
+			DialTimeout:  2 * time.Second,
+			ReadTimeout:  5 * time.Second,
+			WriteTimeout: 5 * time.Second,
+			MaxRetries:   1, // for a connection that broke while nobody used it
+			// The driver sets how long a visitor may wait, all tries together.
+			ContextTimeoutEnabled: true,
 		}
 		if config.REDIS_SSL {
 			options.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
@@ -112,13 +115,16 @@ func (s *CacheService) Get(key service.CacheKey) ([]byte, bool) {
 
 // Purge removes a page, or all pages whose path starts like it, for every
 // device and host.
-func (s *CacheService) Purge(u *url.URL, prefix bool) {
+func (s *CacheService) Purge(u *url.URL, prefix bool) error {
 	k := service.NewCacheKey(u, "", "")
 	for _, device := range []string{"", "mobile", "desktop"} {
-		if prefix {
-			s.driver.RemoveByPrefix(pageKey(device, k.Path, k.Query, false))
-		} else {
-			s.driver.RemoveByPrefix(pageKey(device, k.Path, k.Query, true) + "@")
+		start := pageKey(device, k.Path, k.Query, !prefix)
+		if !prefix {
+			start += "@"
+		}
+		if err := s.driver.RemoveByPrefix(start); err != nil {
+			return err
 		}
 	}
+	return nil
 }

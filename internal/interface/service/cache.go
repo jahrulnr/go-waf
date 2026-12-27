@@ -28,6 +28,6 @@ type CacheInterface interface {
 	Set(CacheKey, []byte, time.Duration)
 	Get(CacheKey) ([]byte, bool)
 	// Purge removes a page for all devices and hosts, or with prefix every
-	// page whose path starts like it.
-	Purge(u *url.URL, prefix bool)
+	// page whose path starts like it. After an error some may still be there.
+	Purge(u *url.URL, prefix bool) error
 }

@@ -4,17 +4,18 @@ go 1.23.1
 
 require (
 	github.com/JGLTechnologies/gin-rate-limit v1.5.4
+	github.com/alicebob/miniredis/v2 v2.41.0
 	github.com/gamebtc/devicedetector v0.0.0-20200513081329-9d0833c20d79
 	github.com/gin-gonic/gin v1.10.0
 	github.com/ilyakaznacheev/cleanenv v1.5.0
 	github.com/nanmu42/gzip v1.2.0
 	github.com/redis/go-redis/v9 v9.7.0
 	github.com/sirupsen/logrus v1.9.3
-	golang.org/x/sync v0.10.0
 )
 
 require (
 	github.com/golang/protobuf v1.5.4 // indirect
+	github.com/yuin/gopher-lua v1.1.1 // indirect
 	google.golang.org/appengine v1.6.8 // indirect
 )
 

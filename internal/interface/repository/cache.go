@@ -7,5 +7,6 @@ import "time"
 type CacheInterface interface {
 	Set(key string, value []byte, ttl time.Duration)
 	Get(key string) ([]byte, bool)
-	RemoveByPrefix(prefix string)
+	// RemoveByPrefix returns an error when items may be left.
+	RemoveByPrefix(prefix string) error
 }

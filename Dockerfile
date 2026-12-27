@@ -1,4 +1,6 @@
-FROM golang:1.23-alpine3.20 AS builder
+# The compiler runs on the machine that builds, also for another architecture:
+# docker build --platform linux/arm64 . needs no emulation.
+FROM --platform=$BUILDPLATFORM golang:1.23-alpine3.20 AS builder
 
 WORKDIR /app
 COPY go.mod go.sum ./
@@ -6,7 +8,9 @@ RUN go mod download
 
 COPY . /app
 
-RUN CGO_ENABLED=0 GOOS=linux go build -o go-waf cmd/main.go
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o go-waf cmd/main.go
+RUN apk add --no-cache tzdata && mkdir -p /empty/cache /empty/data
 
 # =================
 FROM alpine:3.20 
@@ -15,9 +19,8 @@ WORKDIR /app
 ENV PATH="$PATH:/app" \
     TZ=Asia/Jakarta
 
-RUN apk add --no-cache tzdata \
-    && mkdir -p /app/cache /app/data
-
+COPY --from=builder /usr/share/zoneinfo /usr/share/zoneinfo
+COPY --from=builder /empty/ /app/
 COPY --from=builder /app/go-waf /app/go-waf
 COPY config/devices /app/config/devices
 COPY config/keywords.yml /app/config/keywords.yml
