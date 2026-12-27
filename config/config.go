@@ -31,6 +31,25 @@ type Config struct {
 	WAF_PROTECT_HEADER bool   `env:"WAF_PROTECT_HEADER" env-default:"true"`
 	WAF_PROTECT_BODY   bool   `env:"WAF_PROTECT_BODY" env-default:"false"`
 
+	// WAF_ENGINE: "score" weighs all evidence, "legacy" stops at the first
+	// keyword like go-waf did before. WAF_MODE: "block" or "detect" (log only).
+	WAF_ENGINE          string `env:"WAF_ENGINE" env-default:"score"`
+	WAF_MODE            string `env:"WAF_MODE" env-default:"block"`
+	WAF_SCORE_THRESHOLD int    `env:"WAF_SCORE_THRESHOLD" env-default:"5"`
+	WAF_BODY_LIMIT      int64  `env:"WAF_BODY_LIMIT" env-default:"1048576"` // bytes of a body that are inspected
+
+	// WAF_LEARN: "auto" excuses soft detections that are normal for the site,
+	// "suggest" waits for the admin, "off" learns nothing.
+	WAF_LEARN             string `env:"WAF_LEARN" env-default:"auto"`
+	WAF_LEARN_FILE        string `env:"WAF_LEARN_FILE" env-default:"data/waf-learn.json"`
+	WAF_LEARN_MIN_SOURCES int    `env:"WAF_LEARN_MIN_SOURCES" env-default:"3"`
+	WAF_LEARN_MIN_HOURS   int    `env:"WAF_LEARN_MIN_HOURS" env-default:"24"`
+	WAF_TRUSTED_IPS       string `env:"WAF_TRUSTED_IPS"` // networks of the admins; three detections from here are enough
+
+	WAF_ADMIN_SOCKET string `env:"WAF_ADMIN_SOCKET" env-default:"data/waf.sock"` // for "go-waf waf"
+	WAF_ADMIN_ADDR   string `env:"WAF_ADMIN_ADDR"`                               // for example 127.0.0.1:9090, needs WAF_ADMIN_TOKEN
+	WAF_ADMIN_TOKEN  string `env:"WAF_ADMIN_TOKEN"`
+
 	USE_CACHE             bool   `env:"USE_CACHE" env-default:"false"`
 	CACHE_TTL             int    `env:"CACHE_TTL" env-default:"1209600"` // default 2 week
 	CACHE_DRIVER          string `env:"CACHE_DRIVER" env-default:"memory"`

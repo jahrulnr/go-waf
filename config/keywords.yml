@@ -1,3 +1,10 @@
+# Lists for the WAF. Detection of SQL injection, XSS, commands and so on is
+# built in (docs/waf.md); this file adds words of your own and the addresses,
+# files and clients that nobody has a good reason to use.
+
+# The entries of command_injection and path_traversal that ship with go-waf only
+# count with WAF_ENGINE=legacy: words like "cmd" and "|" stopped ordinary
+# visitors. Entries that you add yourself still stop a request.
 command_injection:
   - "&&"
   - "||"
@@ -58,3 +65,16 @@ scanner_user_agents:
   - "zgrab/"
   - "ModatScanner"
   - "ThreatView"
+
+# Stop a request that has one of these anywhere in its address, parameters,
+# body or cookies. Upper and lower case are the same.
+blocked_words: []
+
+# Input that is normal for your site. "path" may end in *, "param" and "groups"
+# may be left out to mean all. "go-waf waf approve <ref>" does the same without
+# a restart. The groups are sqli, xss, command, traversal, code, protocol, xml,
+# injection, upload, probe, custom and model.
+exceptions: []
+#  - path: /snippets/*
+#    param: code
+#    groups: [code, command, xss]

@@ -16,7 +16,7 @@ ENV PATH="$PATH:/app" \
     TZ=Asia/Jakarta
 
 RUN apk add --no-cache tzdata \
-    && mkdir -p /app/cache
+    && mkdir -p /app/cache /app/data
 
 COPY --from=builder /app/go-waf /app/go-waf
 COPY config/devices /app/config/devices

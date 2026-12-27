@@ -7,6 +7,7 @@ import (
 
 	"github.com/jahrulnr/go-waf/config"
 	"github.com/jahrulnr/go-waf/internal/app"
+	"github.com/jahrulnr/go-waf/internal/waf/admin"
 	"github.com/jahrulnr/go-waf/pkg/logger"
 
 	"github.com/gin-gonic/gin"
@@ -15,6 +16,11 @@ import (
 func main() {
 	// load config from os or from .env file
 	config := config.Load()
+
+	// "go-waf waf ..." asks the running go-waf
+	if len(os.Args) > 1 && os.Args[1] == "waf" {
+		os.Exit(admin.CLI(config.WAF_ADMIN_SOCKET, os.Args[2:], os.Stdout, os.Stderr))
+	}
 
 	// initialize logger based on config
 	logger.SetLevel(config.LOG_LEVEL)
