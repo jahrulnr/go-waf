@@ -13,6 +13,10 @@ func TestIsExternallyCacheable(t *testing.T) {
 		{"private, max-age=0", false},
 		{"no-store", false},
 		{"", false},
+		{"public, max-age=0, must-revalidate", false},
+		{"max-age=0, s-maxage=600", true},
+		{"max-age=600, s-maxage=0", false},
+		{"Public", true},
 	}
 
 	for _, tc := range tests {

@@ -46,10 +46,9 @@ func TestResolveETagUsesBackendHeader(t *testing.T) {
 }
 
 func TestApplyETagSetsHeaderWhenMissing(t *testing.T) {
-	h := &Handler{}
 	headers := http.Header{}
 
-	etag := h.applyETag(headers, []byte("payload"))
+	etag := applyETag(headers, []byte("payload"))
 	if etag == "" {
 		t.Fatal("expected generated etag")
 	}

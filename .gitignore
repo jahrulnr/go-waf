@@ -1,3 +1,7 @@
 /tmp
 /cache
+/data
+/go-waf
 /.env
+/bench/work
+__pycache__

@@ -44,7 +44,7 @@ func etagMatches(ifNoneMatch, etag string) bool {
 	return false
 }
 
-func (h *Handler) applyETag(headers http.Header, body []byte) string {
+func applyETag(headers http.Header, body []byte) string {
 	etag := resolveETag(headers, body)
 	if etag != "" && headers.Get("ETag") == "" {
 		headers.Set("ETag", etag)

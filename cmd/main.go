@@ -29,7 +29,9 @@ func main() {
 	app := app.NewApp(config)
 
 	// start app
-	app.Start()
+	if err := app.Start(); err != nil {
+		logger.Logger("[Fatal] go-waf stopped", err).Fatal()
+	}
 }
 
 func loggerOutput(path string) io.Writer {

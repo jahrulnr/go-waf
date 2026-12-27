@@ -2,11 +2,12 @@ package service_cache
 
 import (
 	"context"
-	"crypto/md5"
-	"fmt"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
 	"net/url"
 	"os"
-	"regexp"
+	"strings"
 	"time"
 
 	"github.com/jahrulnr/go-waf/config"
@@ -21,29 +22,29 @@ import (
 )
 
 type CacheService struct {
-	config *config.Config
 	driver repository.CacheInterface
-	key    string
 }
 
 // NewCacheService initializes a new CacheService based on the provided configuration.
 func NewCacheService(config *config.Config) service.CacheInterface {
 	var driver repository.CacheInterface
-	ctx := context.Background() // Create a context for Redis operations
 
 	switch config.CACHE_DRIVER {
 	case "redis":
-		rds := redis.NewClient(&redis.Options{
+		options := &redis.Options{
 			Addr:         config.REDIS_ADDR,
 			Username:     config.REDIS_USER,
 			Password:     config.REDIS_PASS,
 			DB:           config.REDIS_DB, // use default DB
 			PoolSize:     50,
-			DialTimeout:  30 * time.Second,
-			ReadTimeout:  30 * time.Second,
-			WriteTimeout: 30 * time.Second,
-		})
-		driver = redis_cache.NewCache(ctx, rds)
+			DialTimeout:  3 * time.Second, // visitors wait for this when Redis is down
+			ReadTimeout:  3 * time.Second,
+			WriteTimeout: 3 * time.Second,
+		}
+		if config.REDIS_SSL {
+			options.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+		}
+		driver = redis_cache.NewCache(context.Background(), redis.NewClient(options))
 	case "file":
 		cachePath := "cache/"
 		if err := os.MkdirAll(cachePath, 0755); err != nil {
@@ -51,84 +52,73 @@ func NewCacheService(config *config.Config) service.CacheInterface {
 		}
 		driver = file_cache.NewFileCache(cachePath)
 	default:
-		driver = memory_cache.NewCache()
+		driver = memory_cache.NewCache(int64(max(config.CACHE_MAX_MB, 1)) << 20)
 	}
 
-	return &CacheService{
-		config: config,
-		driver: driver,
-		key:    "gowaf-",
-	}
+	return &CacheService{driver: driver}
 }
 
-// SetKey sets the base key prefix for cache keys.
-func (s *CacheService) SetKey(key string) {
-	s.key = "gowaf-" + key + "-"
+const (
+	version = "gowaf2-"
+	maxKey  = 120 // file names cannot be longer than 255 bytes
+)
+
+// pageKey is the part of the key that all hosts share. Every byte is written
+// so that two pages never get the same key, and so that a longer path starts
+// with the key of a shorter one.
+func pageKey(device, path, query string, whole bool) string {
+	const plain = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_."
+	page := path
+	if query != "" {
+		page += "?" + query
+	}
+	var b strings.Builder
+	for i := 0; i < len(page); i++ {
+		if strings.IndexByte(plain, page[i]) >= 0 {
+			b.WriteByte(page[i])
+		} else {
+			b.WriteByte('%')
+			b.WriteString(hex.EncodeToString([]byte{page[i]}))
+		}
+	}
+	key := b.String()
+	if len(key) > maxKey {
+		key = key[:maxKey]
+		if whole {
+			key += "~" + digest(page)
+		}
+	}
+	return version + device + "-" + key
 }
 
-// generateKey generates a cache key based on the provided key.
-func (s *CacheService) generateKey(key string) string {
-	parseUrl, err := url.Parse(key)
-	if err != nil {
-		logger.Logger("[error] Failed to parse URL: ", err).Error()
-		return key // Return the original key if parsing fails
-	}
+func digest(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:16])
+}
 
-	key = s.key + parseUrl.Path
-	if query := parseUrl.Query().Encode(); query != "" {
-		key = key + "?" + query
-	}
-
-	// Define a regex that matches illegal characters
-	re := regexp.MustCompile(`[\/\\\?\*\:\<\>\|\"\s\&]`)
-	// Replace illegal characters with an underscore
-	newKey := re.ReplaceAllString(key, "_")
-
-	// Limit the length of the key
-	if len(newKey) > 100 {
-		newKey = newKey[:100] + "---md5hash---" + fmt.Sprintf("%x", md5.Sum([]byte(key[100:])))
-	}
-
-	logger.Logger("debug", "generated key: "+newKey).Debug()
-	return newKey
+func fullKey(k service.CacheKey) string {
+	return pageKey(k.Device, k.Path, k.Query, true) + "@" + digest(k.Host)
 }
 
 // Set stores a value in the cache with a specified duration.
-func (s *CacheService) Set(key string, value []byte, duration time.Duration) {
-	generatedKey := s.generateKey(key)
-	s.driver.Set(generatedKey, value, duration) // No error handling to avoid duplicate logging
+func (s *CacheService) Set(key service.CacheKey, value []byte, duration time.Duration) {
+	s.driver.Set(fullKey(key), value, duration)
 }
 
 // Get retrieves a value from the cache.
-func (s *CacheService) Get(key string) ([]byte, bool) {
-	generatedKey := s.generateKey(key)
-	value, ok := s.driver.Get(generatedKey)
-	if !ok {
-		logger.Logger("[debug] Cache miss for key: " + generatedKey).Debug()
+func (s *CacheService) Get(key service.CacheKey) ([]byte, bool) {
+	return s.driver.Get(fullKey(key))
+}
+
+// Purge removes a page, or all pages whose path starts like it, for every
+// device and host.
+func (s *CacheService) Purge(u *url.URL, prefix bool) {
+	k := service.NewCacheKey(u, "", "")
+	for _, device := range []string{"", "mobile", "desktop"} {
+		if prefix {
+			s.driver.RemoveByPrefix(pageKey(device, k.Path, k.Query, false))
+		} else {
+			s.driver.RemoveByPrefix(pageKey(device, k.Path, k.Query, true) + "@")
+		}
 	}
-	return value, ok
-}
-
-// Pop removes and returns a value from the cache.
-func (s *CacheService) Pop(key string) ([]byte, bool) {
-	generatedKey := s.generateKey(key)
-	return s.driver.Pop(generatedKey)
-}
-
-// Remove deletes a value from the cache.
-func (s *CacheService) Remove(key string) {
-	generatedKey := s.generateKey(key)
-	s.driver.Remove(generatedKey) // No error handling to avoid duplicate logging
-}
-
-// RemoveByPrefix deletes all values with the specified prefix from the cache.
-func (s *CacheService) RemoveByPrefix(prefix string) {
-	generatedKey := s.generateKey(prefix)
-	s.driver.RemoveByPrefix(generatedKey) // No error handling to avoid duplicate logging
-}
-
-// GetTTL retrieves the remaining time-to-live for a cache key.
-func (s *CacheService) GetTTL(key string) (time.Duration, bool) {
-	generatedKey := s.generateKey(key)
-	return s.driver.GetTTL(generatedKey)
 }

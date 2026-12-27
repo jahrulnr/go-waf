@@ -14,6 +14,10 @@ type Config struct {
 	HOST_DESTINATION  string `env:"HOST_DESTINATION" env-default:"https://www.google.com"`
 	IGNORE_SSL_VERIFY bool   `env:"IGNORE_SSL_VERIFY" env-default:"false"`
 
+	// TRUSTED_PROXIES are the networks whose X-Forwarded-For says who the client
+	// is. Add the public addresses of a CDN when it connects to go-waf directly.
+	TRUSTED_PROXIES string `env:"TRUSTED_PROXIES" env-default:"127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"`
+
 	USE_SSL  bool   `env:"USE_SSL" env-default:"false"`
 	SSL_CERT string `env:"SSL_CERT"`
 	SSL_KEY  string `env:"SSL_KEY"`
@@ -30,8 +34,9 @@ type Config struct {
 	USE_CACHE             bool   `env:"USE_CACHE" env-default:"false"`
 	CACHE_TTL             int    `env:"CACHE_TTL" env-default:"1209600"` // default 2 week
 	CACHE_DRIVER          string `env:"CACHE_DRIVER" env-default:"memory"`
+	CACHE_MAX_MB          int    `env:"CACHE_MAX_MB" env-default:"64"`         // size of the memory driver
 	CACHE_REMOVE_METHOD   string `env:"CACHE_REMOVE_METHOD" env-default:"ban"` // example: curl -X BAN http://localhost:8080/blogs/?is_prefix=true
-	CACHE_REMOVE_ALLOW_IP string `env:"CACHE_REMOVE_ALLOW_IP" env-default:"127.0.0.0/24"`
+	CACHE_REMOVE_ALLOW_IP string `env:"CACHE_REMOVE_ALLOW_IP" env-default:"127.0.0.0/8,::1"`
 
 	DETECT_DEVICE         bool `env:"DETECT_DEVICE" env-default:"true"`
 	SPLIT_CACHE_BY_DEVICE bool `env:"SPLIT_CACHE_BY_DEVICE" env-default:"true"`

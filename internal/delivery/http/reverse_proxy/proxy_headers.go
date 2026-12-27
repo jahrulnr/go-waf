@@ -7,20 +7,21 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// publicScheme is the scheme that the visitor uses. It ends up in pages, so
+// nothing else that a client writes in the header is taken over.
 func publicScheme(c *gin.Context) string {
-	if proto := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")); proto != "" {
+	switch proto := strings.ToLower(strings.TrimSpace(c.GetHeader("X-Forwarded-Proto"))); proto {
+	case "http", "https":
 		return proto
 	}
-
-	if c.Request.URL.Scheme != "" {
-		return c.Request.URL.Scheme
+	if c.Request.TLS != nil {
+		return "https"
 	}
-
 	return "http"
 }
 
-func backendRequestHeaders(c *gin.Context) http.Header {
-	headers := c.Request.Header.Clone()
+func backendRequestHeaders(from http.Header) http.Header {
+	headers := from.Clone()
 	headers.Del("X-Forwarded-Proto")
 	headers.Del("X-Forwarded-Port")
 	headers.Del("Forwarded")

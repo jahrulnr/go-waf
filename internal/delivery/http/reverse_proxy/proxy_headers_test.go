@@ -20,7 +20,7 @@ func TestBackendRequestHeadersStripsForwardedProto(t *testing.T) {
 		},
 	}
 
-	headers := backendRequestHeaders(c)
+	headers := backendRequestHeaders(c.Request.Header)
 	if headers.Get("X-Forwarded-Proto") != "" {
 		t.Fatalf("expected X-Forwarded-Proto to be stripped, got %q", headers.Get("X-Forwarded-Proto"))
 	}

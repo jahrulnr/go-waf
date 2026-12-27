@@ -1,7 +1,10 @@
 package delivery_http
 
 import (
+	"fmt"
+	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/jahrulnr/go-waf/config"
 	http_clearcache_handler "github.com/jahrulnr/go-waf/internal/delivery/http/clear_cache"
@@ -10,7 +13,6 @@ import (
 	"github.com/jahrulnr/go-waf/internal/middleware/device"
 	"github.com/jahrulnr/go-waf/internal/middleware/ratelimit"
 	"github.com/jahrulnr/go-waf/internal/middleware/waf"
-	service_waf "github.com/jahrulnr/go-waf/internal/service/waf"
 	"github.com/jahrulnr/go-waf/pkg/logger"
 	"github.com/nanmu42/gzip"
 
@@ -20,14 +22,17 @@ import (
 type Router struct {
 	config  *config.Config
 	handler *gin.Engine
+	waf     service.WAFInterface
 
 	rateLimiter  *ratelimit.RateLimit
 	cacheHandler service.CacheInterface
 }
 
-func NewHttpRouter(config *config.Config, cacheHandler service.CacheInterface) *Router {
+// NewHttpRouter returns the router. The WAF is nil when it is switched off.
+func NewHttpRouter(config *config.Config, cacheHandler service.CacheInterface, waf service.WAFInterface) *Router {
 	return &Router{
 		config: config,
+		waf:    waf,
 
 		handler:      gin.Default(),
 		rateLimiter:  ratelimit.NewRateLimit(config),
@@ -35,16 +40,21 @@ func NewHttpRouter(config *config.Config, cacheHandler service.CacheInterface) *
 	}
 }
 
-func (h *Router) setRouter() {
+func (h *Router) setRouter() error {
+	if err := h.trustProxies(); err != nil {
+		return err
+	}
+	// Gin would add its own text to an empty 404 of the backend. This runs
+	// first, so that it comes last: gzip still changes the headers.
+	h.handler.Use(func(c *gin.Context) {
+		c.Next()
+		c.Writer.WriteHeaderNow()
+	})
 	var middlewareList []gin.HandlerFunc
 
-	if h.config.USE_WAF {
-		wafService := service_waf.NewWAFService(h.config, h.config.WAF_CONFIG)
-		middlewareList = append(middlewareList, waf.NewWAFMiddleware(wafService))
+	if h.waf != nil {
+		middlewareList = append(middlewareList, waf.NewWAFMiddleware(h.waf))
 	}
-
-	// this will used for clear cache
-	h.handler.HandleMethodNotAllowed = h.config.USE_CACHE
 
 	// ratelimiter
 	if h.config.USE_RATELIMIT {
@@ -58,67 +68,86 @@ func (h *Router) setRouter() {
 
 	// gzip compress
 	if h.config.ENABLE_GZIP {
-		gzipHandler := func(c *gin.Context) {
-			logger.Logger(c.Request.Header.Get("Accept-Encoding")).Debug()
+		compress := gzip.NewHandler(gzip.Config{
+			CompressionLevel: h.config.GZIP_COMPRESSION_LEVEL,
+			MinContentLength: max(h.config.GZIP_MIN_CONTENT_LENGTH, 1),
+			RequestFilter: []gzip.RequestFilter{
+				gzip.NewCommonRequestFilter(),
+				gzip.DefaultExtensionFilter(),
+			},
+			ResponseHeaderFilter: []gzip.ResponseHeaderFilter{
+				gzip.NewSkipCompressedFilter(),
+				gzip.DefaultContentTypeFilter(),
+				knownLength{},
+			},
+		})
+		middlewareList = append(middlewareList, func(c *gin.Context) {
 			if strings.Contains(c.Request.Header.Get("Accept-Encoding"), "gzip") {
-				gzip.NewHandler(gzip.Config{
-					CompressionLevel: h.config.GZIP_COMPRESSION_LEVEL,
-					MinContentLength: h.config.GZIP_MIN_CONTENT_LENGTH,
-					RequestFilter: []gzip.RequestFilter{
-						gzip.NewCommonRequestFilter(),
-						gzip.DefaultExtensionFilter(),
-					},
-					ResponseHeaderFilter: []gzip.ResponseHeaderFilter{
-						gzip.NewSkipCompressedFilter(),
-						gzip.DefaultContentTypeFilter(),
-					},
-				}).Gin(c)
+				compress.Gin(c)
 			}
-		}
-
-		middlewareList = append(middlewareList, gzipHandler)
+		})
 	}
 
 	if h.config.DETECT_DEVICE {
 		deviceHandler := device.NewCheckDevice(h.config)
 		middlewareList = append(middlewareList, deviceHandler.SendHeader())
 	}
+	h.handler.Use(middlewareList...)
 
-	if len(middlewareList) > 0 {
-		h.handler.Use(middlewareList...)
+	proxyHandler, err := http_reverseproxy_handler.NewHttpHandler(h.config, h.cacheHandler)
+	if err != nil {
+		return err
 	}
+	clearCacheHandler := http_clearcache_handler.NewHttpHandler(h.config, h.cacheHandler)
 
-	// initial handler
-	proxyHandler := http_reverseproxy_handler.NewHttpHandler(h.config, h.handler, h.cacheHandler)
-	clearCacheHandler := http_clearcache_handler.NewHttpHandler(h.config, h.handler, h.cacheHandler)
-
-	// set handler
-	h.handler.Any("/*path", func(ctx *gin.Context) {
-		if ctx.Param("path") == "/ping" {
+	// There are no routes, so this gets every path and every method, also the
+	// ones that Gin does not know, like PROPFIND.
+	h.handler.NoRoute(func(ctx *gin.Context) {
+		if ctx.Request.URL.Path == "/ping" {
 			ctx.String(200, "PONG")
 		} else if h.config.USE_CACHE &&
 			strings.EqualFold(ctx.Request.Method, h.config.CACHE_REMOVE_METHOD) {
-			logger.Logger("[info] clear cache: ", ctx.Param("path")).Info()
 			clearCacheHandler.Clear(ctx)
 		} else {
 			proxyHandler.ReverseProxy(ctx)
 		}
 	})
-
-	h.handler.NoMethod(func(ctx *gin.Context) {
-		if h.config.USE_CACHE &&
-			strings.EqualFold(ctx.Request.Method, h.config.CACHE_REMOVE_METHOD) {
-			logger.Logger("[info] clear cache: ", ctx.Param("path")).Info()
-			clearCacheHandler.Clear(ctx)
-		} else {
-			ctx.String(404, "404 page not found")
-		}
-	})
+	return nil
 }
 
-func (h *Router) GetHandler() *gin.Engine {
-	h.setRouter()
+// knownLength leaves responses alone that stream through. They are flushed after
+// every part, which the gzip package does not survive.
+type knownLength struct{}
 
-	// return handler
-	return h.handler
+func (knownLength) ShouldCompress(h http.Header) bool { return h.Get("Content-Length") != "" }
+
+// trustProxies says whose X-Forwarded-For is believed.
+func (h *Router) trustProxies() error {
+	var list []string
+	for _, p := range strings.Split(h.config.TRUSTED_PROXIES, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			list = append(list, p)
+		}
+	}
+	if err := h.handler.SetTrustedProxies(list); err != nil {
+		return fmt.Errorf("TRUSTED_PROXIES: %w", err)
+	}
+	var once sync.Once
+	h.handler.Use(func(c *gin.Context) {
+		if c.GetHeader("X-Forwarded-For") != "" && c.ClientIP() == c.RemoteIP() {
+			once.Do(func() {
+				logger.Logger("X-Forwarded-For is ignored, because its sender is not in TRUSTED_PROXIES. If this is your proxy or CDN, add it.",
+					c.RemoteIP()).Warn()
+			})
+		}
+	})
+	return nil
+}
+
+// GetHandler returns the handler, or an error in the configuration.
+func (h *Router) GetHandler() (*gin.Engine, error) {
+	if err := h.setRouter(); err != nil {
+		return nil, err
+	}
+	return h.handler, nil
 }
