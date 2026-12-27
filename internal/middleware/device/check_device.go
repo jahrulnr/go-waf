@@ -19,10 +19,13 @@ func NewCheckDevice(config *config.Config) *Device {
 
 func (m *Device) SendHeader() gin.HandlerFunc {
 	detector, err := devicedetector.NewDeviceDetector("config/devices")
+	if err != nil {
+		logger.Logger("devices are not detected", err).Warn()
+	}
 
 	return func(c *gin.Context) {
 		if err != nil {
-			logger.Logger("warn", err.Error()).Warn()
+			c.Request.Header.Del("X-Device") // a client must not choose its cache
 			c.Next()
 			return
 		}
@@ -30,16 +33,16 @@ func (m *Device) SendHeader() gin.HandlerFunc {
 		userAgent := c.Request.Header.Get("User-Agent")
 		if len(userAgent) == 0 {
 			userAgent = "desktop"
-			c.Request.Header.Add("X-Device", "desktop")
+			c.Request.Header.Set("X-Device", "desktop")
 			c.Next()
 			return
 		}
 
 		info := detector.Parse(userAgent)
 		if info.IsMobile() {
-			c.Request.Header.Add("X-Device", "mobile")
+			c.Request.Header.Set("X-Device", "mobile")
 		} else {
-			c.Request.Header.Add("X-Device", "desktop")
+			c.Request.Header.Set("X-Device", "desktop")
 		}
 
 		c.Next()
