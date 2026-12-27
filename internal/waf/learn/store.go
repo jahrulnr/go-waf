@@ -622,7 +622,7 @@ func (s *Store) mayExcuse(f *finding) bool {
 // secret files, webshells and scanners never are.
 func Learnable(g detect.Group) bool {
 	switch g {
-	case detect.Probe, detect.Custom, detect.Injection, detect.XML:
+	case detect.Probe, detect.Custom, detect.Injection, detect.XML, detect.Shape:
 		return false
 	}
 	return true

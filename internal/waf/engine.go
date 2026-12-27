@@ -6,6 +6,7 @@ import (
 
 	"github.com/jahrulnr/go-waf/internal/waf/detect"
 	"github.com/jahrulnr/go-waf/internal/waf/learn"
+	"github.com/jahrulnr/go-waf/internal/waf/shape"
 )
 
 // Words are the lists of config/keywords.yml.
@@ -50,6 +51,8 @@ func (x *Exception) covers(path string, f *detect.Field, g detect.Group) bool {
 type Engine struct {
 	Threshold int
 	Headers   bool // inspect headers and cookies
+	Body      bool // inspect the values in bodies
+	Shape     bool // check how forms are built, also when Body is off
 	words     Words
 	learner   *learn.Store // may be nil
 }
@@ -69,7 +72,7 @@ func New(words Words, threshold int, headers bool, learner *learn.Store) *Engine
 	if threshold < 1 {
 		threshold = 5
 	}
-	return &Engine{Threshold: threshold, Headers: headers, words: words, learner: learner}
+	return &Engine{Threshold: threshold, Headers: headers, Body: true, Shape: true, words: words, learner: learner}
 }
 
 // Verdict is the outcome for one request.
@@ -85,7 +88,19 @@ type Verdict struct {
 // Check scores a request. Each field is judged on its own: a long form with a
 // little oddity in many fields is not an attack.
 func (e *Engine) Check(r *http.Request, body []byte) Verdict {
+	var seen *shape.Problem
+	if e.Shape {
+		if seen = shape.Head(r); seen == nil && len(body) > 0 {
+			seen = shape.Scan(r.Header.Get("Content-Type"), body)
+		}
+	}
+	if !e.Body {
+		body = nil
+	}
 	q := Parse(r, body, e.Headers)
+	if seen != nil {
+		q.Fields = append(q.Fields, detect.Field{Zone: detect.ZoneRaw, Name: "(shape)", Value: seen.Rule})
+	}
 	author := AuthorRequest(q)
 	var v Verdict
 	pattern := ""
@@ -98,9 +113,12 @@ func (e *Engine) Check(r *http.Request, body []byte) Verdict {
 		var res detect.Result
 		if f.Zone == detect.ZonePath {
 			res = e.path(q, f)
+		} else if f.Name == "(shape)" && f.Zone == detect.ZoneRaw {
+			res.Hits = []detect.Hit{{Rule: f.Value, Group: detect.Shape, Points: 5, Hard: seen.Hard}}
 		} else {
 			res = detect.InspectWithin(f, &budget)
 			e.lists(f, &res)
+			purpose(r, f, &res)
 		}
 		learnable := e.learner != nil && f.Zone != detect.ZonePath && f.Name != "(content)" && f.Name != "(rest)"
 		if len(res.Hits) == 0 && (!learnable || (f.Zone != detect.ZoneQuery && f.Zone != detect.ZoneBody)) {
@@ -128,6 +146,20 @@ func (e *Engine) Check(r *http.Request, body []byte) Verdict {
 		}
 	}
 	v.Block = v.Score >= e.Threshold
+	return v
+}
+
+// CheckLate judges a problem that showed up while the rest of a large body
+// streamed through.
+func (e *Engine) CheckLate(r *http.Request, p *shape.Problem) Verdict {
+	q := &Request{Method: r.Method, Path: r.URL.Path}
+	f := &detect.Field{Zone: detect.ZoneRaw, Name: "(shape)", Value: p.Rule}
+	k := learn.Key{Path: learn.PathPattern(q.Path), Zone: f.Zone, Name: f.Name}
+	res := detect.Result{Hits: []detect.Hit{{Rule: p.Rule, Group: detect.Shape, Points: 5, Hard: p.Hard}}}
+	v := Verdict{Field: k, Hits: e.excuse(q, f, k, &res)}
+	v.Score = detect.Score(v.Hits)
+	v.Block = v.Score >= e.Threshold
+	v.event.Fields = []learn.Seen{{Key: k, Hits: res.Hits, Score: 5}}
 	return v
 }
 
@@ -191,6 +223,11 @@ func (e *Engine) path(q *Request, f *detect.Field) detect.Result {
 	if strings.Contains(low, "/../") || strings.HasSuffix(low, "/..") {
 		// Browsers resolve ".." before they send an address.
 		res.Hits = append(res.Hits, detect.Hit{Rule: "path-dots", Group: detect.Traversal, Points: 5, Hard: true})
+	}
+	if strings.Contains(low, "/wp-content/upgrade/") || strings.Contains(low, "/wp-content/upgrade-temp-backup/") {
+		// WordPress unpacks updates here and never asks for them over HTTP
+		// (CVE-2026-119977).
+		res.Hits = append(res.Hits, detect.Hit{Rule: "wp-upgrade-folder", Group: detect.Probe, Points: 5, Hard: true})
 	}
 	for _, w := range e.words.SensitivePaths {
 		if hasPath(low, w) {

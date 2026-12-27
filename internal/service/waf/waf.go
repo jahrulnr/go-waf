@@ -14,6 +14,7 @@ import (
 	"github.com/jahrulnr/go-waf/internal/waf"
 	"github.com/jahrulnr/go-waf/internal/waf/admin"
 	"github.com/jahrulnr/go-waf/internal/waf/learn"
+	"github.com/jahrulnr/go-waf/internal/waf/shape"
 	"github.com/jahrulnr/go-waf/pkg/logger"
 	"gopkg.in/yaml.v2"
 )
@@ -40,7 +41,7 @@ func NewWAFService(config *config.Config, keywordsFile string) service.WAFInterf
 		info.Mode = "detect"
 	}
 	s := &WAFService{info: info, detectOnly: strings.EqualFold(config.WAF_MODE, "detect"), trusted: parsePrefixes(config.WAF_TRUSTED_IPS)}
-	if config.WAF_PROTECT_BODY {
+	if config.WAF_PROTECT_BODY || config.WAF_PROTECT_PHP {
 		s.bodyLimit = max(config.WAF_BODY_LIMIT, 4096)
 	}
 	switch mode := learn.Mode(strings.ToLower(config.WAF_LEARN)); mode {
@@ -61,6 +62,7 @@ func NewWAFService(config *config.Config, keywordsFile string) service.WAFInterf
 		s.store = store
 	}
 	s.engine = waf.New(words(keywords), config.WAF_SCORE_THRESHOLD, config.WAF_PROTECT_HEADER, s.store)
+	s.engine.Body, s.engine.Shape = config.WAF_PROTECT_BODY, config.WAF_PROTECT_PHP
 	return s
 }
 
@@ -124,7 +126,18 @@ func (s *WAFService) Admin(token string) http.Handler {
 func (s *WAFService) BodyLimit() int64 { return s.bodyLimit }
 
 func (s *WAFService) Inspect(r *http.Request, body []byte, clientIP string) *service.Response {
-	v := s.engine.Check(r, body)
+	res := s.judge(s.engine.Check(r, body), r, clientIP)
+	if res == nil && s.engine.Shape && r.Body != nil && int64(len(body)) >= s.bodyLimit {
+		// The rest of a large body is checked on its way to the backend.
+		r.Body = shape.Guard(r.Body, r.Header.Get("Content-Type"), func(p *shape.Problem) bool {
+			return s.judge(s.engine.CheckLate(r, p), r, clientIP) != nil
+		})
+	}
+	return res
+}
+
+// judge learns from a verdict, logs it and makes the answer.
+func (s *WAFService) judge(v waf.Verdict, r *http.Request, clientIP string) *service.Response {
 	stop := v.Block && !s.detectOnly
 	if s.store != nil {
 		ip, _ := netip.ParseAddr(clientIP)

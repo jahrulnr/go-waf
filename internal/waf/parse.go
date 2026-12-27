@@ -220,6 +220,10 @@ func (q *Request) body(contentType string, b []byte) {
 			return
 		}
 		q.Fields = q.Fields[:n]
+		if d, ok := detect.DecodeText(string(bytes.TrimSpace(b))); ok && (d[0] == '{' || d[0] == '[') && q.json(detect.ZoneBody, "", []byte(d), 2) {
+			return // the whole body is JSON in base64
+		}
+		q.Fields = q.Fields[:n]
 		if ct == "" && bytes.IndexByte(b, '=') > 0 {
 			q.pairs(detect.ZoneBody, string(b))
 			return

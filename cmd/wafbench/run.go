@@ -169,7 +169,7 @@ func judge(t target, cases []Case, workers int) ([]verdict, time.Duration, error
 func inProcess(engine string, threshold int, body bool) target {
 	gin.SetMode(gin.ReleaseMode)
 	logger.SetOutput(io.Discard)
-	conf := &config.Config{USE_WAF: true, WAF_PROTECT_HEADER: true, WAF_PROTECT_BODY: body, WAF_BODY_LIMIT: 1 << 20,
+	conf := &config.Config{USE_WAF: true, WAF_PROTECT_HEADER: true, WAF_PROTECT_BODY: body, WAF_PROTECT_PHP: true, WAF_BODY_LIMIT: 1 << 20,
 		WAF_ENGINE: engine, WAF_SCORE_THRESHOLD: threshold, WAF_LEARN: "off"}
 	if v := os.Getenv("WAF_CONFIG"); v != "" {
 		conf.WAF_CONFIG = v

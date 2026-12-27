@@ -195,6 +195,9 @@ func (r *Result) match(f *Field, s string, sql, ua bool, b *Budget) {
 		if ru.zones&onlyArgs != 0 && f.Zone != ZoneQuery && f.Zone != ZoneBody && f.Zone != ZoneCookie {
 			continue
 		}
+		if ru.zones&onlyRaw != 0 && f.Zone != ZoneRaw {
+			continue
+		}
 		hit := false
 		if ru.tail > 0 {
 			hit = ru.rx.MatchString(s[max(0, len(s)-ru.tail):])

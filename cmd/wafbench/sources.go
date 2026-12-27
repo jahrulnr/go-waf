@@ -347,101 +347,19 @@ func nuclei(root, source string, wordpress bool) ([]Case, error) {
 		if err != nil {
 			return err
 		}
-		var t struct {
-			Info struct{ Tags interface{} }
-			HTTP []struct {
-				Method  string
-				Path    []string
-				Raw     []string
-				Body    string
-				Headers map[string]string
-				Payload map[string]interface{} `yaml:"payloads"`
-			} `yaml:"http"`
-			Variables map[string]interface{}
-		}
+		var t template
 		if yaml.Unmarshal(b, &t) != nil {
 			return nil
 		}
-		tags := strings.ReplaceAll(fmt.Sprint(t.Info.Tags), " ", "")
+		tags := t.tags()
 		isWP := regexp.MustCompile(`(^|,)(wp|wordpress|wp-plugin|wp-theme)(,|$)`).MatchString(tags)
 		m := attackTag.FindStringSubmatch(tags)
 		if m == nil || isWP != wordpress {
 			return nil
 		}
-		for _, h := range t.HTTP {
-			vars := map[string]string{}
-			for k, v := range t.Variables {
-				vars[k] = fmt.Sprint(v)
-			}
-			for k, v := range h.Payload {
-				if l, ok := v.([]interface{}); ok && len(l) > 0 {
-					vars[k] = fmt.Sprint(l[0])
-				}
-			}
-			sub := func(s string) string {
-				for i := 0; i < 3; i++ {
-					s = nucleiVar.ReplaceAllStringFunc(s, func(x string) string {
-						k := strings.TrimSpace(x[2 : len(x)-2])
-						if v, ok := vars[k]; ok {
-							return v
-						}
-						switch k {
-						case "BaseURL", "RootURL":
-							return ""
-						case "Hostname", "Host":
-							return "blog.example.com"
-						case "username":
-							return "admin"
-						case "password":
-							return "admin123"
-						case "interactsh-url":
-							return "c9x7k2.oast.example"
-						}
-						if strings.HasPrefix(k, "url_encode(") {
-							return url.QueryEscape(strings.Trim(k[11:len(k)-1], `'"`))
-						}
-						if strings.HasPrefix(k, "md5(") {
-							return "098f6bcd4621d373cade4e832627b4f6"
-						}
-						return "2wq8Zk31"
-					})
-				}
-				return s
-			}
-			var cs []Case
-			for _, p := range h.Path {
-				method := h.Method
-				if method == "" {
-					method = "GET"
-				}
-				c := Case{Method: method, URI: sub(p), Headers: browserHeaders(1)}
-				for k, v := range h.Headers {
-					c.Headers = append(c.Headers, [2]string{k, sub(v)})
-				}
-				c.setBody([]byte(sub(h.Body)))
-				cs = append(cs, c)
-			}
-			for _, r := range h.Raw {
-				r = strings.ReplaceAll(sub(r), "\r\n", "\n")
-				head, body, _ := strings.Cut(strings.TrimLeft(r, "\n@"), "\n\n")
-				ls := strings.Split(head, "\n")
-				a, z := strings.IndexByte(ls[0], ' '), strings.LastIndex(ls[0], " HTTP/")
-				if a < 0 || z <= a {
-					continue
-				}
-				c := Case{Method: ls[0][:a], URI: strings.TrimSpace(ls[0][a:z])}
-				for _, l := range ls[1:] {
-					if k, v, ok := strings.Cut(l, ":"); ok && !strings.ContainsAny(k, " \t") {
-						c.Headers = append(c.Headers, [2]string{k, strings.TrimSpace(v)})
-					}
-				}
-				body = strings.TrimRight(body, "\n")
-				if strings.Contains(head, "multipart/form-data") {
-					body = strings.ReplaceAll(body, "\n", "\r\n") + "\r\n"
-				}
-				c.setBody([]byte(body))
-				cs = append(cs, c)
-			}
+		for i := range t.HTTP {
+			cs, raw := t.requests(i, nil)
+			cs = append(cs, raw...)
 			for _, c := range cs {
 				dec, err := url.QueryUnescape(c.URI)
 				if err != nil {
@@ -587,4 +505,115 @@ func wcp(pattern, label string) ([]Case, error) {
 		}
 	}
 	return out, nil
+}
+
+// template is the part of a nuclei template that makes requests.
+type template struct {
+	Info struct {
+		Name string
+		Tags interface{}
+	}
+	HTTP []struct {
+		Method  string
+		Path    []string
+		Raw     []string
+		Body    string
+		Headers map[string]string
+		Payload map[string]interface{} `yaml:"payloads"`
+	} `yaml:"http"`
+	Variables map[string]interface{}
+}
+
+func (t *template) tags() string { return strings.ReplaceAll(fmt.Sprint(t.Info.Tags), " ", "") }
+
+// requests returns the requests of one HTTP block: the ones that are
+// alternatives to each other and the ones that are sent one after another.
+// eval may work out expressions that are not simple variables.
+func (t *template) requests(i int, eval func(expr string, vars map[string]string) (string, bool)) (paths, raw []Case) {
+	h := &t.HTTP[i]
+	vars := map[string]string{}
+	for k, v := range t.Variables {
+		vars[k] = fmt.Sprint(v)
+	}
+	for k, v := range h.Payload {
+		if l, ok := v.([]interface{}); ok && len(l) > 0 {
+			vars[k] = fmt.Sprint(l[0])
+		}
+	}
+	sub := func(s string) string {
+		if eval != nil {
+			s = expand(s, func(x string) (string, bool) { return eval(x, vars) })
+		}
+		for i := 0; i < 3; i++ {
+			s = nucleiVar.ReplaceAllStringFunc(s, func(x string) string {
+				k := strings.TrimSpace(x[2 : len(x)-2])
+				if v, ok := vars[k]; ok {
+					return v
+				}
+				switch k {
+				case "BaseURL", "RootURL":
+					return ""
+				case "Hostname", "Host":
+					return "blog.example.com"
+				case "username":
+					return "admin"
+				case "password":
+					return "admin123"
+				case "sep":
+					return "?"
+				case "interactsh-url":
+					return "c9x7k2.oast.example"
+				}
+				if strings.HasPrefix(k, "url_encode(") {
+					return url.QueryEscape(strings.Trim(k[11:len(k)-1], `'"`))
+				}
+				if strings.HasPrefix(k, "md5(") {
+					return "098f6bcd4621d373cade4e832627b4f6"
+				}
+				return "2wq8Zk31"
+			})
+		}
+		return s
+	}
+	for _, p := range h.Path {
+		method := h.Method
+		if method == "" {
+			method = "GET"
+		}
+		c := Case{Method: method, URI: sub(p), Headers: browserHeaders(1)}
+		for k, v := range h.Headers {
+			c.Headers = append(c.Headers, [2]string{k, sub(v)})
+		}
+		c.setBody([]byte(sub(h.Body)))
+		paths = append(paths, c)
+	}
+	for _, r := range h.Raw {
+		r = strings.ReplaceAll(sub(r), "\r\n", "\n")
+		r = strings.TrimLeft(r, "\n")
+		for strings.HasPrefix(r, "@") { // notes to nuclei itself, such as @timeout: 30s
+			_, r, _ = strings.Cut(r, "\n")
+		}
+		head, body, _ := strings.Cut(r, "\n\n")
+		ls := strings.Split(head, "\n")
+		a, z := strings.IndexByte(ls[0], ' '), strings.LastIndex(ls[0], " HTTP/")
+		if a < 0 || z <= a {
+			continue
+		}
+		c := Case{Method: ls[0][:a], URI: strings.TrimSpace(ls[0][a:z])}
+		if !strings.HasPrefix(c.URI, "/") && !strings.Contains(c.URI, "://") {
+			c.URI = "/" + c.URI
+		}
+		for _, l := range ls[1:] {
+			if k, v, ok := strings.Cut(l, ":"); ok && !strings.ContainsAny(k, " \t") {
+				c.Headers = append(c.Headers, [2]string{k, strings.TrimSpace(v)})
+			}
+		}
+		body = strings.TrimRight(body, "\n")
+		if strings.Contains(head, "multipart/form-data") {
+			body = strings.ReplaceAll(body, "\n", "\r\n") + "\r\n"
+		}
+		c.setBody([]byte(body))
+		raw = append(raw, c)
+	}
+	return
 }

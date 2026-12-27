@@ -82,6 +82,9 @@ var ruleDefs = []rule{
 		re: "[`\\n\\r]\\s*(?:[\"'\\\\({]\\s*)*(?:/(?:usr/)?s?bin/|/[a-z?*/]+/)?" + cmds + "(?:\\.exe)?(?:\\s+(?:[-/\\\\.~$%\"'&|>*<]|\\d|[a-z0-9]+\\s*(?:[;|&`)>/.]|$)|/etc)|\\s*(?:$|[;|&`)}<>\\n#]))"},
 	{id: "cmd-shell", group: Command, points: 5, hard: true, words: []string{"/bin/", "/dev/tcp", "/dev/udp", "ifs", "powershell", "cmd.exe", "cmd /c", "cmd/c", "mkfifo", "/dev/null", "bash -", "sh -c", "sh -i"},
 		re: `(?:^|[\s;|&\x60$(<>"'=\\])/(?:usr/)?(?:local/)?s?bin/(?:(?:ba|da|z|c|k|a|tc)?sh|cat|id|ls|nc|wget|curl|uname|perl|python\d?|sleep|ping|rm|ps|whoami|echo)\b|/dev/(?:tcp|udp)/[\w.$]|\$\{?ifs\b|\bpowershell(?:\.exe)?\s.{0,60}(?:-(?:e|enc|encodedcommand|nop|w|c|command|exec\w*)\b|iex|download|invoke)|\bcmd(?:\.exe)?\s*/[ck]\b|\bmkfifo\s+/|[;|&]\s*[^;|&]{1,80}>\s*/dev/null|\b(?:ba)?sh\s+-[ci]\s*['">&]`},
+	// The arguments of a shell in a configuration that is sent as YAML.
+	{id: "cmd-args", need: "-c,", group: Command, points: 5, zones: onlyRaw, words: []string{`"-c"`, `'-c'`},
+		re: `["']-c["']\s*,\s*["'][^"'\s]`},
 	{id: "cmd-obfuscated", group: Command, points: 4, words: []string{"/???", "/e", "/b", "$@", "''", `""`, `\`, "{", "$u", "$'", "/?", "?/", "?t"},
 		re: `/[a-z?*\[\]]*\?[a-z?*\[\]]*/[a-z0-9]*[?*][a-z0-9?*]*|(?:^|[\s;|&\x60(])(?:[a-z]{1,8}(?:''|""|\\|\$@|\$\*|\$\{?u\}?))[a-z'"\\$@]{1,12}\s+[-/'"\\.$]|\{(?:cat|ls|ping|curl|wget|nc|echo|id|bash|sh),[^}\s]{1,80}\}|/e(?:''|""|\\|\?|\*)*t(?:''|""|\\|\?|\*)*c(?:''|""|\\)*/(?:p(?:''|""|\\)*a?(?:''|""|\\)*s|s(?:''|""|\\)*h)`},
 	{id: "cmd-exec", group: Command, points: 4, words: []string{"wget", "curl", "ping", "nslookup", "netcat", "nc ", "ncat", "chmod", "certutil", "/etc/passwd", "ls -", "uname -", "cat /", "/bin", "net user", "net localgroup", "whoami", "ipconfig", "dir c:", "type c:", "type %"},
@@ -103,7 +106,7 @@ var ruleDefs = []rule{
 	{id: "path-wrapper", group: Traversal, points: 5, words: []string{"php://", "phar://", "expect://", "zip://", "glob://", "file:/", "gopher://", "dict://", "ldap://", "jar:", "netdoc:", "data://", "ogg://", "zlib:", "sftp://", "tftp://", "convert.base64", "allow_url_include"},
 		re: `\b(?:php|phar|expect|zip|glob|gopher|dict|data|ogg|sftp|tftp|ssh2(?:\.\w+)?|rar|compress\.\w+)://|\bzlib:|\bfile:/{1,3}(?:[a-z]:|\w+[/.]|/?\.\.)|\bldaps?://|\bjar:(?:http|file)|\bnetdoc:|convert\.base64-(?:en|de)code|allow_url_include`},
 	{id: "path-remote", need: ":/", group: Traversal, points: 4, zones: onlyArgs, words: []string{"http://", "https://", "ftp://", "//"},
-		re: `^\s*(?:https?|ftps?)://(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?/|^\s*(?:https?|ftps?)://[^\s?#]+\.(?:txt|php|phtml|inc|gif|jpg|jpeg)\?+\s*(?:$|\x00)|(?:https?|ftp)://(?:169\.254\.169\.254|metadata\.google|localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::|0x7f|2130706433)`},
+		re: `^\s*(?:https?|ftps?)://(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?/|^\s*(?:https?|ftps?)://[^\s?#]+\.(?:txt|php|phtml|inc|gif|jpg|jpeg)\?+\s*(?:$|\x00)`},
 
 	// --- code, templates and serialized objects
 	{id: "code-php-tag", group: Code, points: 5, words: []string{"<?php", "<?=", "<? ", "<%", "[php]"},
@@ -136,6 +139,10 @@ var ruleDefs = []rule{
 		re: `<!--\s*#\s*(?:include|exec|echo|config|set|printenv|fsize|flastmod|if|cmd)|<esi:(?:include|vars|debug|inline|remove|assign)|<!--esi`},
 	{id: "inj-xpath", group: Injection, points: 4, words: []string{"count(/", "name(/", "substring(", "child::", "//user", "document(", "string-length("},
 		re: `\b(?:count|name|string-length|substring|document|doc)\s*\(\s*/{1,2}(?:child|\*|\w)|child::(?:node|\w+)\s*[(\[]|['"]\s*\]\s*\|?\s*//|\|\s*//\w+\[`},
+	// Array sizes that SOAP does not allow or nobody needs. PHP's SOAP reader
+	// trusted them for years.
+	{id: "soap-array", need: "=", group: XML, points: 5, words: []string{"arraysize", "arraytype"},
+		re: `\barraysize\s*=\s*["'](?:\s*["']|[\d\s*]*[^\d\s*"']|(?:\s*\d+\s){7}|[\d\s*]*\d{8})|\barraytype\s*=\s*["'][^"'\[]*(?:\[[\d,\s]*\])*\[(?:[\d,\s]*[^\d,\s\]]|[\d,\s]*\d{8}|(?:[\d\s]*,){7}|[\d,\s]*["'])`},
 	{id: "xml-entity", group: XML, points: 5, hard: true, words: []string{"<!entity", "<!doctype", "xi:include", "xinclude", "xsl:", "<!element", "<!attlist", "<?xml-stylesheet"},
 		re: `<!(?:entity|element|attlist|notation)\b|<!doctype\s+[^>\[]{0,200}(?:\[|\b(?:system|public)\s+["'](?:file|http|ftp|php|expect|gopher|jar|netdoc|/|\\|\.))|<\w*:?include\b[^>]{0,200}\b(?:href|parse)\s*=|\bxmlns:\w+\s*=\s*["']http://www\.w3\.org/2001/xinclude|<xsl:(?:value-of|include|import|variable|script|copy-of)\b|<\?xml-stylesheet\b`},
 

@@ -18,6 +18,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jahrulnr/go-waf/config"
 	"github.com/jahrulnr/go-waf/internal/interface/service"
+	"github.com/jahrulnr/go-waf/internal/waf/shape"
 	"github.com/jahrulnr/go-waf/pkg/logger"
 )
 
@@ -63,6 +64,12 @@ func NewHttpHandler(config *config.Config, cacheDriver service.CacheInterface) (
 		Director:       func(r *http.Request) { h.direct(r, remote) },
 		ModifyResponse: h.modifyResponse,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			var stopped *shape.Problem
+			if errors.As(err, &stopped) { // the WAF ended the body and logged why
+				w.WriteHeader(http.StatusForbidden)
+				io.WriteString(w, "Threat Detected")
+				return
+			}
 			if !errors.Is(err, context.Canceled) {
 				logger.Logger("backend failed", err, r.Method, r.URL.Path).Error()
 			}

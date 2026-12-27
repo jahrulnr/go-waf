@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jahrulnr/go-waf/config"
 	service_cache "github.com/jahrulnr/go-waf/internal/service/cache"
+	service_waf "github.com/jahrulnr/go-waf/internal/service/waf"
 	"github.com/jahrulnr/go-waf/pkg/logger"
 )
 
@@ -411,5 +412,57 @@ func TestBackendAndRateLimitSeeTheRightClient(t *testing.T) {
 	}
 	if code != 429 {
 		t.Errorf("the rate limit was avoided: %d", code)
+	}
+}
+
+// A form that turns out to be hostile after the inspected part is stopped on
+// its way: the visitor gets a 403 and the backend never sees a whole request.
+func TestHostileFormStopsMidway(t *testing.T) {
+	gin.SetMode(gin.ReleaseMode)
+	logger.SetOutput(io.Discard)
+	var whole, broken atomic.Int32
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			broken.Add(1)
+			return
+		}
+		whole.Add(1)
+	}))
+	defer backend.Close()
+	c := &config.Config{HOST_DESTINATION: backend.URL, USE_WAF: true, WAF_ENGINE: "score", WAF_SCORE_THRESHOLD: 5, WAF_LEARN: "off", WAF_PROTECT_PHP: true, WAF_BODY_LIMIT: 64 << 10,
+		WAF_CONFIG: "../../../config/keywords.yml"}
+	router, err := NewHttpRouter(c, service_cache.NewCacheService(c), service_waf.NewWAFService(c, c.WAF_CONFIG)).GetHandler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	front := httptest.NewServer(router)
+	defer front.Close()
+	part := func(name, value string) string {
+		return "--x\r\nContent-Disposition: form-data; name=\"" + name + "\"\r\n\r\n" + value + "\r\n"
+	}
+	file := part("file", strings.Repeat("a", 5<<20))
+	for body, want := range map[string]int{
+		file + part("note", "hi") + "--x--\r\n":                        200,
+		file + part("PHP_SESSION_UPLOAD_PROGRESS", "hi") + "--x--\r\n": 403,
+		file + part("a"+strings.Repeat("[]", 40), "hi") + "--x--\r\n":  403,
+	} {
+		for _, chunked := range []bool{false, true} {
+			var rd io.Reader = strings.NewReader(body)
+			if chunked {
+				rd = io.MultiReader(rd)
+			}
+			res, err := http.Post(front.URL+"/upload.php", "multipart/form-data; boundary=x", rd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+			if res.StatusCode != want {
+				t.Errorf("got %d, want %d (chunked %v)", res.StatusCode, want, chunked)
+			}
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
+	if whole.Load() != 2 {
+		t.Errorf("the backend saw %d whole requests, %d broken ones", whole.Load(), broken.Load())
 	}
 }

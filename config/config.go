@@ -33,6 +33,11 @@ type Config struct {
 	WAF_PROTECT_HEADER bool   `env:"WAF_PROTECT_HEADER" env-default:"true"`
 	WAF_PROTECT_BODY   bool   `env:"WAF_PROTECT_BODY" env-default:"false"`
 
+	// WAF_PROTECT_PHP checks how forms are built (names, parts), never their
+	// values, to keep requests away from flaws in PHP itself. It works without
+	// WAF_PROTECT_BODY.
+	WAF_PROTECT_PHP bool `env:"WAF_PROTECT_PHP" env-default:"true"`
+
 	// WAF_ENGINE: "score" weighs all evidence, "legacy" stops at the first
 	// keyword like go-waf did before. WAF_MODE: "block" or "detect" (log only).
 	WAF_ENGINE          string `env:"WAF_ENGINE" env-default:"score"`

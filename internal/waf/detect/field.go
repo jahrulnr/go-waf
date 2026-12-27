@@ -55,10 +55,11 @@ const (
 	Custom    Group = "custom" // words the admin added to keywords.yml
 	Model     Group = "model"  // the trained classifier alone
 	Unusual   Group = "unusual"
+	Shape     Group = "shape" // forms that no browser sends, see package shape
 )
 
 // Groups lists all families.
-var Groups = []Group{SQLi, XSS, Command, Traversal, Code, Protocol, XML, Injection, Upload, Probe, Custom, Model, Unusual}
+var Groups = []Group{SQLi, XSS, Command, Traversal, Code, Protocol, XML, Injection, Upload, Probe, Custom, Model, Unusual, Shape}
 
 // Hit is one reason why a field looks like an attack.
 type Hit struct {

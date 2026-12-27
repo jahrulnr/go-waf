@@ -17,6 +17,8 @@ func main() {
 		err = cmdRecord(args)
 	case "build":
 		err = cmdBuild(args)
+	case "cve":
+		err = cmdCVE(args)
 	case "explain":
 		err = cmdExplain(args)
 	case "learn":
@@ -35,6 +37,6 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: wafbench record|build|train|run|learn|explain [flags]")
+	fmt.Fprintln(os.Stderr, "usage: wafbench record|build|train|run|learn|cve|explain [flags]")
 	os.Exit(2)
 }

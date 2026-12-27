@@ -264,6 +264,9 @@ func unbase64(v string) (string, bool) {
 	return string(d), true
 }
 
+// DecodeText returns the text in a value that is entirely base64.
+func DecodeText(s string) (string, bool) { return unbase64(s) }
+
 // Unescape decodes a URL-encoded parameter once, the way the backend does.
 func Unescape(s string) string { return unescapeURL(s, true) }
 
