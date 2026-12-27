@@ -25,11 +25,16 @@ func (s *AllowIP) loadIPs(ipv4s string) {
 
 	// Parse the IP prefixes and store them in the struct
 	for _, ip := range ips {
-		if !strings.Contains(ip, "/") {
-			ip += "/32"
+		ip = strings.TrimSpace(ip)
+		if ip == "" {
+			continue
 		}
-		prefix := netip.MustParsePrefix(ip)
-		s.prefixes = append(s.prefixes, prefix)
+		if !strings.Contains(ip, "/") {
+			addr := netip.MustParseAddr(ip)
+			s.prefixes = append(s.prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+			continue
+		}
+		s.prefixes = append(s.prefixes, netip.MustParsePrefix(ip))
 	}
 }
 
