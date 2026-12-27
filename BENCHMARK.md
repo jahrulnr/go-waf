@@ -51,3 +51,41 @@
 
 ## Conclusion
 The load tests conducted using the Redis, Memory, and File drivers demonstrate that the service can efficiently handle high traffic loads with 3000 virtual users. The Memory driver consistently outperformed the others in most metrics, while the Redis driver showed the best average and maximum iteration durations.
+
+# Detection
+
+Measured on 2026-12-27 with `cmd/wafbench` ([bench/README.md](bench/README.md)). Everything below comes from applications, sites and attack lists that were kept apart: neither the rules nor the classifier were tuned on them, and this split was run once. All numbers are for `WAF_PROTECT_BODY=true`, without any learning on the site.
+
+| | Requests | Keyword matcher (before) | Scoring (now) | nginx with ModSecurity, OWASP CRS 4.32 |
+|---|---|---|---|---|
+| **Ordinary requests that were blocked** | | | | |
+| WordPress | 3213 | 8.59% | 1.00% | 17.52% |
+| WordPress, visitors with a Microsoft Clarity cookie | 392 | 100% | 2.04% | 9.69% |
+| Drupal | 1664 | 1.68% | 1.32% | 3.55% |
+| phpMyAdmin | 224 | 9.82% | 9.82% | 13.84% |
+| Addresses crawled from popular sites | 9974 | 0.22% | 0.03% | 0.33% |
+| Texts chosen to confuse a WAF (gotestwaf, mgm) | 367 | 4.90% | 2.18% | 12.53% |
+| **Attacks that got through** | | | | |
+| mgm web attack payloads | 73924 | 85.78% | 9.27% | 6.92% |
+| WordPress CVEs (nuclei templates) | 705 | 35.60% | 4.82% | 3.83% |
+| gotestwaf, OWASP set | 502 | 87.65% | 29.48% | 64.34% |
+
+With `WAF_PROTECT_BODY=false` the scoring engine misses 54.63%, 26.38% and 72.51% of these attacks (before: 92.89%, 48.23% and 96.41%) and blocks 0.72% of the WordPress requests (before: 0.50%, but every visitor with the Clarity cookie).
+
+After learning, simulated with six networks and five rounds of the same kind of traffic and judged on the half that was not learned from:
+
+| | Blocked before | Blocked after | Attacks stopped in exactly the excused fields |
+|---|---|---|---|
+| WordPress | 0.87% | 0.19% | 94.8%, then 89.6% |
+| Drupal | 1.20% | 0.24% | 94.8%, then 94.8% |
+| phpMyAdmin | 7.27% | 0% | 94.8%, then 84.4% |
+
+One round of traffic is hardly enough to learn from: WordPress went to 0.44%, the others stayed nearly the same.
+
+The check takes 67 µs for a WordPress request on one core, and the keyword matcher took 143 µs.
+
+How to read this:
+
+- The ordinary traffic was recorded from scripts that use real, freshly installed applications like a browser does, with search phrases and texts that were picked to be difficult. Real visitors are easier, other plugins (WooCommerce, Elementor) may not be.
+- The Core Rule Set ran in its Docker image at paranoia level 1 without the exclusion plugins for WordPress, Drupal and phpMyAdmin. With them it blocks less of this traffic.
+- mgm is mostly path traversal and XSS lists, so it says little about other attacks.
