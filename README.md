@@ -23,8 +23,8 @@
 ## Features
 
 - **Rate Limiting**: Manage and restrict the number of requests a client can make within a specified time frame to prevent abuse.
-- **SQL Injection Detection**: Identify and block potential SQL injection attacks to safeguard your database.
-- **XSS Injection Detection**: Detect and mitigate cross-site scripting (XSS) attacks to protect user data and maintain application integrity.
+- **Web Application Firewall**: Score every parameter, form field, JSON value, cookie and header for SQL injection, XSS, command injection, path traversal and more, instead of blocking on single words.
+- **Auto Learning**: Learn which input is normal for your site and stop blocking it. Approve, reject or undo what was learned from the command line or a dashboard.
 - **Caching**: Improve response times and reduce backend load by caching frequently accessed data.
 - **Reverse Proxy**: Seamlessly forward requests to backend services, handling SSL termination and other proxy-related tasks.
 
@@ -86,6 +86,7 @@ The application can be configured using environment variables or a `.env` file. 
 #### **Reverse Proxy**
 Configure the reverse proxy settings in your `.env` file:
 - `ADDR=:8080`: The port on which the service will listen.
+- `TRUSTED_PROXIES=127.0.0.0/8,...`: The networks whose `X-Forwarded-For` is believed. The default is private and loopback addresses. Cloudflare is recognised by itself (`CLOUDFLARE_DETECT=false` switches that off). Add the networks of another CDN when it connects to go-waf directly.
 - `HOST=bangunsoft.com`: The domain used for masking the destination.
 - `HOST_DESTINATION=http://my-app:3000`: The actual backend service URL.
 The application will fetch data from the backend service and replace the `HOST_DESTINATION` domain with the `HOST` domain in the response. This is particularly useful for local development or docker hostname. For example:
@@ -97,6 +98,18 @@ Configure the WAF settings:
 - `WAF_CONFIG=config/keywords.yml`: Specify the path to the WAF configuration file.
 - `WAF_PROTECT_HEADER=true`: Enable protection for HTTP headers.
 - `WAF_PROTECT_BODY=true`: Enable protection for the body of requests.
+- `WAF_PROTECT_PHP=true`: Stop forms that are built to reach flaws in PHP itself, also without `WAF_PROTECT_BODY`.
+- `WAF_MODE=block`: Use `detect` to only log what would be blocked.
+- `WAF_LEARN=auto`: Learn exceptions by itself, `suggest` waits for your approval, `off` learns nothing.
+
+When a visitor is blocked by mistake, the page shows a reference:
+
+```bash
+go-waf waf list            # what was stopped and may be normal
+go-waf waf approve <ref>   # allow it from now on
+```
+
+[docs/waf.md](docs/waf.md) explains the scoring, what learning can and cannot be taught, the dashboard, all settings and what changes when you upgrade.
 
 #### **Rate Limiting**
   Enable rate limiting by setting `USE_RATELIMIT=true` in your `.env` file.
@@ -107,9 +120,12 @@ Configure the WAF settings:
 #### **Cache Configuration**
   - `USE_CACHE=true`: Enable caching.
   - `CACHE_TTL=3600`: Set the time-to-live for cached items (in seconds).
-  - `CACHE_DRIVER=file`: Specify the cache driver to use.
+  - `CACHE_DRIVER=file`: Specify the cache driver to use (`memory`, `file` or `redis`).
+  - `CACHE_MAX_MB=64`: Size of the `memory` driver. The pages that were used least recently make room for new ones.
   - `CACHE_REMOVE_METHOD=ban`: Method to remove cached items.
   - `CACHE_REMOVE_ALLOW_IP=127.0.0.1,::1,127.0.0.0/8`: IP addresses allowed to remove cache items.
+
+  Only `200` responses with `Cache-Control: public` or a `max-age` are stored. Responses that set a cookie, answer a request with `Authorization`, or depend on a request header (`Vary`) that is different for the next visitor are not shared.
 
 #### **Clearing Cache**
   - To delete a specific cache entry, use the following command:
@@ -138,4 +154,5 @@ Contributions are welcome! Please open an issue or submit a pull request for any
 - [gin-rate-limit](https://github.com/JGLTechnologies/gin-rate-limit) for rate limiting
 - [gzip](https://github.com/nanmu42/gzip) for Gzip compression
 - [libinjection-go](https://github.com/corazawaf/libinjection-go) for injection detection
+- [PayloadsAllTheThings](https://github.com/swisskyrepo/PayloadsAllTheThings), [tldr-pages](https://github.com/tldr-pages/tldr) and others whose data trained the classifier, see [bench/README.md](bench/README.md#sources)
 - Etc.

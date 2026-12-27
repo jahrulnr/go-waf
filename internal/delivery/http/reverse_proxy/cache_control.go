@@ -3,14 +3,23 @@ package http_reverseproxy_handler
 import "strings"
 
 func isExternallyCacheable(cacheControl string) bool {
-	if cacheControl == "" {
-		return false
+	public, age, shared := false, "", ""
+	for _, part := range strings.Split(strings.ToLower(cacheControl), ",") {
+		name, value, _ := strings.Cut(strings.TrimSpace(part), "=")
+		value = strings.Trim(value, `"`)
+		switch name {
+		case "no-store", "no-cache", "private":
+			return false
+		case "public":
+			public = true
+		case "max-age":
+			age = value
+		case "s-maxage":
+			shared = value
+		}
 	}
-
-	lower := strings.ToLower(cacheControl)
-	if strings.Contains(lower, "no-store") || strings.Contains(lower, "no-cache") || strings.Contains(lower, "private") {
-		return false
+	if shared != "" {
+		age = shared
 	}
-
-	return strings.Contains(lower, "public") || strings.Contains(lower, "max-age")
+	return age != "0" && (public || age != "")
 }

@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>go-waf</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --bg:#f6f7f5; --panel:#fff; --line:#d9ddd6; --text:#1c211d; --dim:#5b645d; --accent:#1f6f4a; --accent-text:#fff; --warn:#8a4b00; --bad:#a3262a; --good:#1f6f4a; --focus:#1f6f4a55; }
+@media (prefers-color-scheme: dark) { :root { --bg:#141815; --panel:#1c211d; --line:#333b35; --text:#e6ebe6; --dim:#9aa59c; --accent:#6cc79a; --accent-text:#0f1a14; --warn:#e6a860; --bad:#f08a86; --good:#6cc79a; --focus:#6cc79a66; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui, sans-serif; }
+main { max-width:68rem; margin:0 auto; padding:1.25rem 1rem 3rem; }
+header { display:flex; flex-wrap:wrap; gap:.5rem 1rem; align-items:baseline; }
+h1 { font-size:1.35rem; margin:0; letter-spacing:-.01em; }
+#mode { color:var(--dim); }
+button, input, select { font:inherit; color:inherit; }
+button { border:1px solid var(--line); background:var(--panel); border-radius:.45rem; padding:.45rem .8rem; min-height:2.5rem; cursor:pointer; }
+button:hover:not(:disabled) { border-color:var(--accent); }
+button:disabled { opacity:.55; cursor:default; }
+button.main { background:var(--accent); border-color:var(--accent); color:var(--accent-text); }
+:focus-visible { outline:3px solid var(--focus); outline-offset:1px; }
+#facts { display:grid; grid-template-columns:repeat(auto-fit, minmax(9.5rem, 1fr)); gap:.25rem 1.5rem; margin:1rem 0; padding:0; border-block:1px solid var(--line); }
+#facts div { padding:.6rem 0; }
+#facts dt { color:var(--dim); font-size:.85rem; }
+#facts dd { margin:0; font-size:1.25rem; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+nav { display:flex; flex-wrap:wrap; gap:.4rem; margin:1.25rem 0 .75rem; }
+nav button[aria-pressed=true] { background:var(--text); color:var(--bg); border-color:var(--text); }
+.note { border-left:3px solid var(--warn); padding:.5rem .8rem; margin:.75rem 0; background:var(--panel); }
+.note.bad { border-color:var(--bad); }
+ul { list-style:none; margin:0; padding:0; }
+li.item { background:var(--panel); border:1px solid var(--line); border-radius:.6rem; padding:.8rem 1rem; margin-bottom:.6rem; }
+.row { display:flex; flex-wrap:wrap; gap:.35rem .8rem; justify-content:space-between; align-items:flex-start; }
+.field { font-family:ui-monospace, monospace; font-size:.95rem; overflow-wrap:anywhere; min-width:0; flex:1 1 20rem; }
+.field b { font-weight:650; }
+.tag { font-size:.85rem; white-space:nowrap; }
+.pending, .watched { color:var(--warn); } .auto, .approved { color:var(--good); } .rejected, .hard { color:var(--bad); }
+.dim { color:var(--dim); font-size:.9rem; overflow-wrap:anywhere; }
+code { font-family:ui-monospace, monospace; font-size:.88rem; background:var(--bg); border:1px solid var(--line); border-radius:.3rem; padding:.1rem .35rem; overflow-wrap:anywhere; }
+.acts { display:flex; flex-wrap:wrap; gap:.4rem; margin-top:.6rem; }
+.wait { height:5.5rem; border-radius:.6rem; background:var(--panel); border:1px solid var(--line); margin-bottom:.6rem; opacity:.6; }
+#login { max-width:26rem; margin:4rem auto; }
+#login label { display:block; margin:1rem 0 .3rem; }
+#login input { width:100%; padding:.55rem .7rem; border:1px solid var(--line); border-radius:.45rem; background:var(--panel); }
+#login button { margin-top:.8rem; }
+[hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main id="login" hidden>
+  <h1>go-waf</h1>
+  <form id="form">
+    <label for="token">Admin token (WAF_ADMIN_TOKEN)</label>
+    <input id="token" type="password" autocomplete="current-password" required>
+    <button class="main" id="enter">Open dashboard</button>
+    <p id="loginError" class="note bad" role="alert" hidden></p>
+  </form>
+</main>
+<main id="app" hidden>
+  <header><h1>go-waf</h1><span id="mode"></span></header>
+  <div id="notes" role="status"></div>
+  <dl id="facts"></dl>
+  <nav aria-label="Views" id="nav"></nav>
+  <p class="dim" id="about"></p>
+  <div id="listError" class="note bad" role="alert" hidden><span></span> <button type="button">Try again</button></div>
+  <ul id="list" aria-busy="false"></ul>
+  <button id="more" type="button" hidden>Show more</button>
+</main>
+<script>
+"use strict";
+// The server answers from memory, writes its state file at most, and gives up
+// after 30 s (WriteTimeout in admin.go). The browser waits a little longer.
+const TIMEOUT = 35000, PAGE = 50;
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+let token = ""; try { token = sessionStorage.getItem("go-waf-token") || ""; } catch (e) {}
+const views = {
+  pending: ["Waiting", "Fields where input was stopped. Approve what is normal for your site."],
+  auto: ["Learned", "Excused by learning. Unmistakable attacks in these fields are still stopped."],
+  approved: ["Approved", "Excused by you."],
+  rejected: ["Rejected", "Never excused by learning."],
+  watched: ["Watched", "Input that looked a little odd, but was never stopped."],
+  events: ["Last stopped", "The last 200 stopped requests since the start. Letters and digits of visitors are blanked out."],
+  history: ["Changes", "Every exception that started or ended."],
+};
+const empty = { pending: "Nothing is waiting for you.", auto: "Nothing has been learned yet. It takes several visitors over some time.", approved: "You have not approved anything.", rejected: "You have not rejected anything.", watched: "Nothing looked odd.", events: "Nothing was stopped since the start.", history: "No changes yet." };
+let view = "pending", run = 0, shown = 0, stats = null;
+
+class Denied extends Error {}
+async function api(path, method = "GET") {
+  let r;
+  try { r = await fetch(path, { method, headers: { Authorization: "Bearer " + token }, signal: AbortSignal.timeout(TIMEOUT) }); }
+  catch (e) { throw new Error(e.name === "TimeoutError" ? "go-waf took too long to answer." : "go-waf cannot be reached. Is it still running?"); }
+  const body = await r.json().catch(() => ({}));
+  if (r.status === 401) throw new Denied("That token is not accepted.");
+  if (!r.ok) throw new Error(body.error || "go-waf answered with an error (" + r.status + ").");
+  return body;
+}
+const time = t => t ? new Date(t * 1000).toLocaleString() : "never";
+const num = n => n.toLocaleString();
+
+function showLogin(msg) {
+  $("app").hidden = true; $("login").hidden = false;
+  $("loginError").hidden = !msg; $("loginError").textContent = msg || "";
+  $("token").focus();
+}
+$("form").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  token = $("token").value; $("enter").disabled = true; $("enter").textContent = "Checking…";
+  try { await status(); try { sessionStorage.setItem("go-waf-token", token); } catch (e) {} $("token").value = ""; open(); }
+  catch (e) { showLogin(e.message); }
+  $("enter").disabled = false; $("enter").textContent = "Open dashboard";
+});
+
+async function status() {
+  const s = await api("/api/status"); stats = s;
+  $("mode").textContent = (s.mode === "detect" ? "Watching only, nothing is blocked" : "Blocking at " + s.threshold + " points") + (s.learn ? ", learning " + s.learn.mode : ", learning off");
+  const notes = [];
+  if (!s.body) notes.push("Request bodies are not inspected, so attacks in forms pass. Set WAF_PROTECT_BODY=true.");
+  if (s.engine === "legacy") notes.push("The legacy engine is active. It does not score or learn.");
+  if (s.learn && !s.learn.file) notes.push("What is learned is lost at a restart, because WAF_LEARN_FILE is empty.");
+  $("notes").replaceChildren(...notes.map(t => el("p", { className: "note", textContent: t })));
+  const l = s.learn, facts = l ? [["Requests", num(l.requests)], ["Stopped", num(l.blocked)], ["Fields known", num(l.mature) + " of " + num(l.profiles)], ["Waiting", num(l.pending)], ["Exceptions", num(l.excused)]] : [];
+  $("facts").replaceChildren(...facts.map(([k, v]) => el("div", {}, el("dt", { textContent: k }), el("dd", { textContent: v }))));
+}
+
+function nav() {
+  $("nav").replaceChildren(...Object.entries(views).map(([k, [name]]) => {
+    const b = el("button", { type: "button", textContent: name }); b.setAttribute("aria-pressed", k === view);
+    b.onclick = () => { if (view !== k) { view = k; nav(); load(true); } }; return b;
+  }));
+  $("about").textContent = views[view][1];
+}
+
+function finding(f) {
+  const li = el("li", { className: "item" });
+  const err = el("p", { className: "note bad", hidden: true }); err.setAttribute("role", "alert");
+  const act = (label, action, cls = "") => {
+    const b = el("button", { type: "button", textContent: label, className: cls });
+    b.onclick = async () => {
+      if (action === "approve" && f.hard && !confirm("Unmistakable attacks were seen in this field too. If you approve it, they are let through as well. Approve anyway?")) return;
+      const all = li.querySelectorAll("button"); all.forEach(x => x.disabled = true); b.textContent = label + "…"; err.hidden = true;
+      try {
+        await api("/api/findings/" + encodeURIComponent(f.id) + "/" + action, "POST");
+        const next = li.nextElementSibling || li.previousElementSibling; li.remove(); shown--;
+        const focus = next && next.querySelector("button"); if (focus) focus.focus();
+        if (!$("list").children.length) load(true); else status().catch(() => {});
+      } catch (e) {
+        if (e instanceof Denied) return showLogin(e.message);
+        err.textContent = e.message; err.hidden = false; all.forEach(x => x.disabled = false); b.textContent = label;
+      }
+    };
+    return b;
+  };
+  li.append(
+    el("div", { className: "row" },
+      el("div", { className: "field" }, f.path === "*" ? "any address" : f.path || "/", " ", el("b", { textContent: f.zone + ":" + f.name })),
+      el("span", { className: "tag " + f.state, textContent: { pending: "waiting", auto: "learned", approved: "approved", rejected: "rejected", watched: "watched" }[f.state] })),
+    el("div", { className: "dim", textContent: "Looks like " + f.groups.map(g => g.group).join(", ") + ". Seen " + num(f.hits) + "×, stopped " + num(f.blocked) + "×, from " + f.sources + " networks with a normal history and " + f.suspects + " without. Last " + time(f.last) + "." }));
+  if (f.example) li.append(el("div", { className: "dim" }, "Shape: ", el("code", { textContent: f.example })));
+  if (f.hard) li.append(el("div", { className: "dim hard", textContent: "Unmistakable attacks were seen here too." }));
+  if (f.missing) li.append(el("div", { className: "dim", textContent: f.missing }));
+  const acts = el("div", { className: "acts" });
+  if (f.state !== "approved") acts.append(act(f.state === "auto" ? "Keep" : "Approve", "approve", "main"));
+  if (f.state !== "rejected") acts.append(act(f.state === "auto" || f.state === "approved" ? "Undo" : "Reject", "reject"));
+  acts.append(act("Forget", "reset"));
+  acts.append(el("span", { className: "dim", textContent: "ref " + f.id }));
+  li.append(acts, err); return li;
+}
+function event(e) {
+  return el("li", { className: "item" },
+    el("div", { className: "row" }, el("div", { className: "field", textContent: e.method + " " + e.path }), el("span", { className: "tag " + (e.blocked ? "rejected" : "pending"), textContent: e.blocked ? "stopped" : "would stop" })),
+    el("div", { className: "dim", textContent: time(e.time) + ", " + e.ip + ", " + e.score + " points in " + e.field + ": " + e.rules.join(", ") }),
+    e.value ? el("div", { className: "dim" }, "Shape: ", el("code", { textContent: e.value })) : "",
+    el("div", { className: "dim", textContent: "ref " + e.ref }));
+}
+const change = c => el("li", { className: "item" }, el("div", { className: "row" }, el("div", { className: "field", textContent: c.field }), el("span", { className: "tag", textContent: c.what + " by " + (c.who === "admin" ? "you" : "learning") })), el("div", { className: "dim", textContent: time(c.time) + ", " + c.groups }));
+
+async function load(fresh) {
+  const mine = ++run, list = $("list"), more = $("more");
+  if (fresh) { shown = 0; list.replaceChildren(...[1, 2, 3].map(() => el("li", { className: "wait" }))); more.hidden = true; }
+  list.setAttribute("aria-busy", "true"); $("listError").hidden = true; more.disabled = true; more.textContent = "Loading…";
+  try {
+    let items, total = 0;
+    if (fresh) await status();
+    if (view === "events") items = (await api("/api/events")).items.map(event);
+    else if (view === "history") items = ((stats.learn && stats.learn.history) || []).map(change);
+    else { const r = await api("/api/findings?state=" + view + "&limit=" + PAGE + "&offset=" + shown); items = r.items.map(finding); total = r.total; }
+    if (mine !== run) return;
+    if (fresh) list.replaceChildren();
+    list.append(...items); shown += items.length;
+    if (!list.children.length) list.append(el("li", { className: "dim", textContent: empty[view] }));
+    more.hidden = shown >= total;
+  } catch (e) {
+    if (mine !== run) return;
+    if (e instanceof Denied) return showLogin(e.message);
+    if (fresh) list.replaceChildren();
+    $("listError").firstElementChild.textContent = e.message; $("listError").hidden = false;
+  } finally {
+    if (mine === run) { list.setAttribute("aria-busy", "false"); more.disabled = false; more.textContent = "Show more"; }
+  }
+}
+$("more").onclick = () => load(false);
+$("listError").querySelector("button").onclick = () => load(shown === 0);
+function open() { $("login").hidden = true; $("app").hidden = false; nav(); load(true); }
+token ? open() : showLogin();
+</script>
+</body>
+</html>

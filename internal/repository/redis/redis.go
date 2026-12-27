@@ -2,6 +2,7 @@ package redis_cache
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/jahrulnr/go-waf/internal/interface/repository"
@@ -45,32 +46,14 @@ func (c *TTLCache) Get(key string) ([]byte, bool) {
 	return []byte(serializedValue), true
 }
 
-// Pop removes and returns the item with the specified key from the Redis cache.
-func (c *TTLCache) Pop(key string) ([]byte, bool) {
-	serializedValue, err := c.client.GetDel(c.ctx, key).Result()
-	if err == redis.Nil {
-		return nil, false // Key does not exist
-	} else if err != nil {
-		logger.Logger("Error popping value in Redis for key: "+key, err.Error()).Error()
-		return nil, false
-	}
-
-	return []byte(serializedValue), true
-}
-
-// Remove removes the item with the specified key from the Redis cache.
-func (c *TTLCache) Remove(key string) {
-	err := c.client.Del(c.ctx, key).Err()
-	if err != nil {
-		logger.Logger("Error removing key from Redis for key: "+key, err.Error()).Error()
-	}
-}
+// literal escapes the characters that have a meaning in a Redis pattern.
+var literal = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`, `]`, `\]`)
 
 // RemoveByPrefix removes all items with the specified prefix from the Redis cache.
 func (c *TTLCache) RemoveByPrefix(prefix string) {
 	var cursor uint64
 	for {
-		keys, newCursor, err := c.client.Scan(c.ctx, cursor, prefix+"*", 0).Result()
+		keys, newCursor, err := c.client.Scan(c.ctx, cursor, literal.Replace(prefix)+"*", 500).Result()
 		if err != nil {
 			logger.Logger("Error retrieving keys from Redis with prefix for key: "+prefix, err.Error()).Error()
 			return
@@ -92,17 +75,4 @@ func (c *TTLCache) RemoveByPrefix(prefix string) {
 			break
 		}
 	}
-}
-
-// GetTTL returns the remaining time before the specified key expires.
-func (c *TTLCache) GetTTL(key string) (time.Duration, bool) {
-	ttl, err := c.client.TTL(c.ctx, key).Result()
-	if err == redis.Nil {
-		return 0, false // Key does not exist
-	} else if err != nil {
-		logger.Logger("Error getting TTL from Redis for key: "+key, err.Error()).Error()
-		return 0, false
-	}
-
-	return ttl, true
 }

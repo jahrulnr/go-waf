@@ -3,51 +3,40 @@ package waf
 import (
 	"bytes"
 	"io"
+	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jahrulnr/go-waf/internal/interface/service"
 )
 
-type WAFMiddleware struct {
-}
-
 func NewWAFMiddleware(wafService service.WAFInterface) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		request := &service.Request{
-			IP:      c.Request.RemoteAddr,
-			Path:    c.Request.RequestURI,
-			Headers: make(map[string]string),
-			Body:    []byte{},
-		}
-
-		// Read the request body
-		if c.Request.Body != nil {
-			body, err := io.ReadAll(c.Request.Body)
-			if err == nil {
-				request.Body = body
-				// Reset the body so it can be read again later
-				c.Request.Body = io.NopCloser(bytes.NewBuffer(body))
-			}
-		}
-
-		for key, value := range c.Request.Header {
-			request.Headers[key] = value[0]
-		}
-
-		request.Headers["RequestURI"] = request.Path
-		response, err := wafService.HandleRequest(request)
-		if err != nil {
-			c.String(500, "Error: Internal Server Error")
-			c.Abort()
-			return
-		}
-
-		if response != nil {
-			c.String(403, string(response.Body))
+		body := peekBody(c.Request, wafService.BodyLimit())
+		if response := wafService.Inspect(c.Request, body, c.ClientIP()); response != nil {
+			c.String(response.StatusCode, string(response.Body))
 			c.Abort()
 			return
 		}
 
 		c.Next()
 	}
+}
+
+// peekBody reads the start of the body and puts it back in front of the rest,
+// so a large upload streams through instead of filling the memory.
+func peekBody(r *http.Request, limit int64) []byte {
+	if limit <= 0 || r.Body == nil || r.Body == http.NoBody {
+		return nil
+	}
+	var head bytes.Buffer
+	if n := r.ContentLength; n > 0 {
+		head.Grow(int(min(n, limit, 1<<20)) + bytes.MinRead)
+	}
+	// A read error is not lost: the proxy meets it again on the rest.
+	io.Copy(&head, io.LimitReader(r.Body, limit))
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(head.Bytes()), r.Body), r.Body}
+	return head.Bytes()
 }
