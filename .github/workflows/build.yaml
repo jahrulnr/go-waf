@@ -7,28 +7,61 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-amd64:
-    runs-on: ubuntu-latest
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            label: AMD64
+            runner: ubuntu-latest
+            suffix: ""
+          # A real ARM machine, so nothing is emulated.
+          - arch: arm64
+            label: ARM64
+            runner: ubuntu-24.04-arm
+            suffix: "-arm64"
+    name: build-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
 
       # Set ENV
       - name: Set dynamic env
         run: |
+          sha_short=$(git rev-parse --short "$GITHUB_SHA")
           echo "date_today=$(date +'%Y-%m-%d')" >> $GITHUB_ENV
-          echo "repository_name=$(echo '${{ github.repository }}' | awk -F '/' '{print $2}')" >> $GITHUB_ENV
-          echo "sha_short=$(git rev-parse --short "$GITHUB_SHA")" >> $GITHUB_ENV
+          echo "image=$IMAGE_NAME:$sha_short${{ matrix.suffix }}" >> $GITHUB_ENV
+          echo "file=images/$IMAGE_NAME-$sha_short${{ matrix.suffix }}.tar.gz" >> $GITHUB_ENV
 
-      # Build Docker image and Export
-      - name: Build & export docker image
+      - name: Build docker image
+        run: docker build -f Dockerfile --tag "$image" --platform linux/${{ matrix.arch }} --network=host .
+
+      # The image has to start, pass a page on and stop an attack.
+      - name: Try the image
         run: |
-          docker build -f Dockerfile --tag ${{ env.IMAGE_NAME }}:${{ env.sha_short }} --platform amd64 --network=host .
+          mkdir -p /tmp/site && echo "hello from the backend" > /tmp/site/index.html
+          python3 -m http.server 8081 --bind 127.0.0.1 --directory /tmp/site > /dev/null 2>&1 &
+          docker run -d --name try --network=host -e ADDR=127.0.0.1:8080 -e HOST_DESTINATION=http://127.0.0.1:8081 -e USE_WAF=true "$image"
+          trap 'docker logs try; docker rm -f try > /dev/null' EXIT
+          curl -sf --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/ | grep "hello from the backend"
+          for attack in "id=1%27%20UNION%20SELECT%201,2%20FROM%20users--%20" "q=%3Cscript%3Ealert(1)%3C/script%3E" "f=../../../../etc/passwd"; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8080/?$attack")
+            echo "$code for $attack"
+            test "$code" = 403
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:8080/?s=hello+world')" = 200
+          docker exec try go-waf waf status
+          docker exec try sh -c 'uname -m; date'
+
+      - name: Export docker image
+        run: |
           mkdir -p images
-          docker save ${{ env.IMAGE_NAME }}:${{ env.sha_short }} | gzip > images/${{ env.IMAGE_NAME }}-${{ env.sha_short }}.tar.gz
+          docker save "$image" | gzip > "$file"
 
       # Upload to artifact
       - name: Upload Image to artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.date_today }} - ${{ env.IMAGE_NAME }} - Docker Image AMD64
-          path: images/${{ env.IMAGE_NAME }}-${{ env.sha_short }}.tar.gz
+          name: ${{ env.date_today }} - ${{ env.IMAGE_NAME }} - Docker Image ${{ matrix.label }}
+          path: ${{ env.file }}

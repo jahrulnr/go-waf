@@ -78,6 +78,8 @@ To build and run the application using Docker:
 make docker-dev
 ```
 
+The image runs on amd64 and arm64. `docker build --platform linux/arm64 -t go-waf .` builds it for an ARM server on any machine. The workflow **GoWaf Build** (Actions, **Run workflow**) makes both and offers them as artifacts: `gunzip -c go-waf-<commit>-arm64.tar.gz | docker load`.
+
 ### Configuration
 
 The application can be configured using environment variables or a `.env` file. For a comprehensive list of available configuration options, refer to `config/config.go`.
