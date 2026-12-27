@@ -7,7 +7,6 @@ import (
 	"log"
 	"runtime"
 	"strings"
-	"sync"
 
 	"github.com/sirupsen/logrus"
 )
@@ -21,115 +20,84 @@ const (
 	FATAL = "fatal"
 )
 
-type logDriver struct {
-	driver  *logrus.Logger
-	message interface{}
-	mu      sync.Mutex // Mutex for thread safety
-}
+var driver = logrus.New()
 
-var logger = &logDriver{
-	driver: logrus.New(),
+// Entry is one message. It is written by the method that names its level.
+type Entry struct {
+	caller string
+	logs   []any
 }
 
 func SetLevel(level string) {
-	level = strings.ToLower(level)
-
-	switch level {
+	switch strings.ToLower(level) {
 	case DEBUG:
-		logger.driver.Level = logrus.DebugLevel
+		driver.SetLevel(logrus.DebugLevel)
 	case INFO:
-		logger.driver.Level = logrus.InfoLevel
+		driver.SetLevel(logrus.InfoLevel)
 	case WARN:
-		logger.driver.Level = logrus.WarnLevel
+		driver.SetLevel(logrus.WarnLevel)
 	case ERROR:
-		logger.driver.Level = logrus.ErrorLevel
+		driver.SetLevel(logrus.ErrorLevel)
 	case PANIC:
-		logger.driver.Level = logrus.PanicLevel
+		driver.SetLevel(logrus.PanicLevel)
 	case FATAL:
-		logger.driver.Level = logrus.FatalLevel
+		driver.SetLevel(logrus.FatalLevel)
 	default:
-		logger.driver.Level = logrus.GetLevel()
+		driver.SetLevel(logrus.GetLevel())
 	}
 }
 
 func SetOutput(output io.Writer) {
 	log.Println("[info] logger output is changed")
-	logger.driver.SetOutput(output)
+	driver.SetOutput(output)
 }
 
-func Logger(logs ...interface{}) *logDriver {
+func Logger(logs ...any) Entry {
 	if len(logs) == 0 || logs[0] == nil {
-		return logger
+		return Entry{}
 	}
-
 	_, filename, line, _ := runtime.Caller(1)
-	logger.mu.Lock() // Lock for thread safety
-	defer logger.mu.Unlock()
-
-	logger.message = map[string]interface{}{
-		"caller": fmt.Sprintf("%s:%d", filename, line),
-		"log":    logs,
-	}
-	logger.jsonize()
-
-	return logger
+	return Entry{caller: fmt.Sprintf("%s:%d", filename, line), logs: logs}
 }
 
-func (l *logDriver) jsonize() {
-	if logger.message == nil {
+func (e Entry) write(level logrus.Level) {
+	if e.logs == nil || !driver.IsLevelEnabled(level) {
 		return
 	}
-
-	message, err := json.Marshal(logger.message)
+	logs := make([]any, len(e.logs))
+	for i, x := range e.logs {
+		logs[i] = printable(x)
+	}
+	message, err := json.Marshal(map[string]any{"caller": e.caller, "log": logs})
 	if err != nil {
-		l.driver.Error("Failed to marshal log message: " + err.Error())
-		return // Return without panicking
+		driver.Error("Failed to marshal log message: " + err.Error())
+		return
 	}
-
-	logger.message = string(message)
+	driver.Log(level, string(message))
 }
 
-func (l *logDriver) Debug() {
-	l.mu.Lock() // Lock for thread safety
-	defer l.mu.Unlock()
-	if logger.message != nil {
-		l.driver.Debug(logger.message)
-		logger.message = nil
+// printable keeps the text of an error, which JSON would turn into {}.
+func printable(x any) any {
+	switch v := x.(type) {
+	case error:
+		return v.Error()
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, y := range v {
+			out[k] = printable(y)
+		}
+		return out
 	}
+	return x
 }
 
-func (l *logDriver) Info() {
-	l.mu.Lock() // Lock for thread safety
-	defer l.mu.Unlock()
-	if logger.message != nil {
-		l.driver.Info(logger.message)
-		logger.message = nil
-	}
-}
+func (e Entry) Debug() { e.write(logrus.DebugLevel) }
+func (e Entry) Info()  { e.write(logrus.InfoLevel) }
+func (e Entry) Warn()  { e.write(logrus.WarnLevel) }
+func (e Entry) Error() { e.write(logrus.ErrorLevel) }
 
-func (l *logDriver) Warn() {
-	l.mu.Lock() // Lock for thread safety
-	defer l.mu.Unlock()
-	if logger.message != nil {
-		l.driver.Warn(logger.message)
-		logger.message = nil
-	}
-}
-
-func (l *logDriver) Error() {
-	l.mu.Lock() // Lock for thread safety
-	defer l.mu.Unlock()
-	if logger.message != nil {
-		l.driver.Error(logger.message)
-		logger.message = nil
-	}
-}
-
-func (l *logDriver) Fatal() {
-	l.mu.Lock() // Lock for thread safety
-	defer l.mu.Unlock()
-	if logger.message != nil {
-		l.driver.Fatal(logger.message)
-		logger.message = nil
-	}
+// Fatal also ends the program.
+func (e Entry) Fatal() {
+	e.write(logrus.FatalLevel)
+	driver.Exit(1)
 }
